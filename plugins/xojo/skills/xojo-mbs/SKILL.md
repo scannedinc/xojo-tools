@@ -3,22 +3,17 @@ name: xojo-mbs
 description: >-
   Look up the MBS Xojo Plugins from Monkeybread Software in a local copy of
   their documentation. Use only when the plugins are already in play: the
-  project's Xojo source uses identifiers ending in "MBS", such as CURLSMBS,
-  DynaPDFMBS, SQLDatabaseMBS, NSWindowMBS, or FolderItem.AbsolutePathMBS;
-  the user names MBS, Monkeybread, or one of the plugins; or MBS plugin
-  files sit in Xojo's Plugins folder. Then use it before calling any such
-  symbol, to confirm it exists, get its exact signature, learn which plugin
-  part and platforms it needs, and check whether it is deprecated and what
-  replaced it. Also use for questions about what an MBS plugin offers, which
-  plugin a class lives in, which MBS classes cover a topic like PDF, charts,
-  SQL, barcodes, CURL, Cocoa, or Windows APIs, and for the shipped example
-  projects and FAQ. A developer may not own these plugins, so never use
-  this skill to add MBS to a project that has none unless the user asks.
-  The plugins are large and change every release, so do not answer from
-  memory: look the symbol up here. Covers more than three thousand classes
-  and eighty thousand members across all the plugins, with the topic,
-  plugin, platforms, version added, and deprecation replacement recorded per
-  member. Xojo itself is covered by the xojo skill.
+  project's source uses identifiers ending in "MBS" (CURLSMBS, DynaPDFMBS,
+  SQLDatabaseMBS, NSWindowMBS, FolderItem.AbsolutePathMBS), the user names
+  MBS or Monkeybread, or MBS plugin files sit in Xojo's Plugins folder.
+  Then use it before calling any such symbol, to confirm it exists, get its
+  signature, learn which plugin and platforms it needs, and check whether
+  it is deprecated and what replaced it. Also for what an MBS plugin offers,
+  which plugin a class lives in, which classes cover PDF, charts, SQL,
+  barcodes, CURL, Cocoa, or Windows APIs, and the example projects and FAQ.
+  A developer may not own these plugins: never add MBS to a project that
+  has none unless the user asks. Do not answer from memory; the plugins
+  change every release. Xojo itself is covered by the xojo skill.
 disable-model-invocation: false
 ---
 
