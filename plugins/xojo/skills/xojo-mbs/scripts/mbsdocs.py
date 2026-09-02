@@ -38,14 +38,15 @@ from mbsconvert import (
     KIND_HEADINGS,
     KIND_ORDER,
     Node,
-    PLATFORM_NAMES,
     Renderer,
     Resolver,
     decode,
     first_sentence,
+    frontmatter,
     member_anchor,
     normalize_kind,
     owner_of,
+    platform_names,
     parse_blocks,
     parse_class_page,
     parse_const_page,
@@ -71,7 +72,7 @@ DEFAULT_REFERENCES = SKILL_DIR / "references" / "documentation"
 SYNC_STATE_NAME = "sync-state.json"
 BUILD_STATE_NAME = "build-state.json"
 # Bump when the conversion changes, so an existing build is redone.
-CONVERTER_VERSION = 1
+CONVERTER_VERSION = 2
 USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0 Safari/605.1.15"
 )
@@ -695,10 +696,14 @@ class Build:
             flags.append("extension")
         if page.source in self.console_unsafe:
             flags.append("console-unsafe")
-        lines = [f"# {title}", ""]
-        meta = renderer.meta_line(page.item.header, page.family, [f for f in flags if f not in ("deprecated", "abstract")], from_dir)
-        if meta:
-            lines += [meta, ""]
+        header = page.item.header
+        lines = frontmatter([
+            ("name", page.name), ("kind", page.family), ("topic", header.topic), ("plugin", header.plugin),
+            ("since", header.since), ("platforms", platform_names(header.platforms)), ("targets", header.targets),
+            ("flags", flags), ("replacement", page.item.replacement), ("superclass", page.superclass),
+            ("members", count), ("source", f"{page.source}.html"), ("url", self.public_url(page.source)),
+        ])
+        lines += [f"# {title}", ""]
         lines += renderer.deprecation_lines(flags, page.item.replacement_nodes, from_dir)
         if page.superclass:
             target = renderer.resolver.target(page.superclass_href, from_dir) if page.superclass_href else None
@@ -727,10 +732,14 @@ class Build:
             lines += ["", "---", "", f"[Member details for {page.name}]({relative(members_out, from_dir)}) ({count} members)"]
         self.write(out, join(lines))
         if count:
+            member_lines = frontmatter([
+                ("name", f"{page.name} members"), ("kind", "members"), ("class", page.name),
+                ("topic", header.topic), ("plugin", header.plugin), ("members", count),
+                ("source", f"{page.source}.html"), ("url", self.public_url(page.source)),
+            ]) + member_lines
             self.write(members_out, join(member_lines))
 
         summary = summary_of(page.item.body)
-        header = page.item.header
         self.class_rows.append(
             (
                 page.name, page.family, header.topic, header.plugin, header.since, header.platforms, header.targets,
@@ -753,9 +762,16 @@ class Build:
                 if not items:
                     self.pages.pop(base, None)
                     continue
-                lines = [f"# {items[0].name}", ""]
+                title = items[0].name
                 if len(items) > 1 and any(i.name != items[0].name for i in items):
-                    lines = [f"# {base}", ""]
+                    title = base
+                first = items[0].header
+                lines = frontmatter([
+                    ("name", title), ("kind", "global"), ("topic", first.topic), ("plugin", first.plugin),
+                    ("since", first.since), ("platforms", platform_names(first.platforms)), ("targets", first.targets),
+                    ("overloads", len(items)), ("source", f"{base}.html"), ("url", self.public_url(base)),
+                ])
+                lines += [f"# {title}", ""]
                 for item in items:
                     kind, extra = normalize_kind(item.kind)
                     flags = list(dict.fromkeys(item.flags + extra))
@@ -799,6 +815,11 @@ class Build:
                 lines = []
                 for item in items:
                     question = squash(renderer.inline(item.title_nodes, from_dir, plain=True))
+                    if not lines:
+                        lines = frontmatter([
+                            ("name", question), ("kind", "faq"), ("section", item.owner_name),
+                            ("source", f"{base}.html"), ("url", self.public_url(base)),
+                        ])
                     lines += [f"# {question}", ""]
                     if item.owner_name and item.owner_name.upper() != "FAQ":
                         lines += [f"*{item.owner_name}*", ""]
@@ -814,7 +835,11 @@ class Build:
             for index, base in enumerate(sorted(self.examples), 1):
                 out = self.pages[base]
                 page = parse_example_page(base, parse_html(self.archive.text(base)))
-                lines = [f"# {page.name or base}", ""]
+                lines = frontmatter([
+                    ("name", page.name or base), ("kind", "example"), ("plugins", page.plugins),
+                    ("modified", page.modified), ("source", f"{base}.html"), ("url", self.public_url(base)),
+                ])
+                lines += [f"# {page.name or base}", ""]
                 if page.plugins:
                     lines += [f"Required plugins: {page.plugins}", ""]
                 if page.modified:
@@ -860,6 +885,10 @@ class Build:
                 for name, path, summary in sorted(globals_, key=lambda r: r[0].lower()):
                     lines.append(f"- [{name}]({relative(path, from_dir)})" + (f": {summary}" if summary else ""))
                 lines.append("")
+            lines = frontmatter([
+                ("name", topic.name), ("kind", "topic"), ("classes", len(classes)),
+                ("functions", len(globals_) + len(extensions)), ("source", f"{base}.html"), ("url", self.public_url(base)),
+            ]) + lines
             self.write(out, join(lines))
             self.topic_rows.append(
                 (topic.name, str(len(classes)), str(len(globals_) + len(extensions)), out, f"{base}.html",
@@ -872,9 +901,11 @@ class Build:
             plugin = self.plugins[base]
             out = self.pages[base]
             from_dir = out.rsplit("/", 1)[0]
-            lines = [f"# {plugin.name}", ""]
-            if plugin.platforms:
-                lines += ["*" + ", ".join(PLATFORM_NAMES[l] for l in "MWLI" if l in plugin.platforms) + "*", ""]
+            lines = frontmatter([
+                ("name", plugin.name), ("kind", "plugin"), ("platforms", platform_names(plugin.platforms)),
+                ("parts", len(plugin.parts)), ("source", f"{base}.html"), ("url", self.public_url(base)),
+            ])
+            lines += [f"# {plugin.name}", ""]
             for heading, ul in plugin.sections:
                 lines += ["", f"## {heading}", ""]
                 lines += renderer.list_lines(ul, from_dir)
@@ -903,7 +934,11 @@ class Build:
         renderer = self.renderer
         root = parse_html(decode(self.archive.zip.read(info)))
         body = root.find("body") or root
-        lines = ["# MBS Xojo Plugins release notes", ""]
+        lines = frontmatter([
+            ("name", "MBS Xojo Plugins release notes"), ("kind", "release-notes"),
+            ("version", version_label(self.release)), ("source", RELEASE_NOTES),
+        ])
+        lines += ["# MBS Xojo Plugins release notes", ""]
         started = False
         for node in body.children:
             if not isinstance(node, Node):
@@ -924,6 +959,9 @@ class Build:
         self.write("release-notes.md", join(lines))
 
     # -- output ---------------------------------------------------------------
+
+    def public_url(self, base: str) -> str:
+        return f"{SITE_URL}{base}.shtml"
 
     def write(self, out: str, text: str) -> None:
         path = self.dest / out

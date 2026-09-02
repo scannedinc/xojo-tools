@@ -201,6 +201,37 @@ def parse_html(text: str) -> Node:
 
 PLATFORM_LETTERS = (("macOS", "M"), ("Windows", "W"), ("Linux", "L"), ("iOS", "I"))
 PLATFORM_NAMES = {"M": "macOS", "W": "Windows", "L": "Linux", "I": "iOS"}
+
+YAML_BARE = re.compile(r"^[A-Za-z][A-Za-z0-9 _./()&+-]*$")
+YAML_WORDS = {"true", "false", "yes", "no", "on", "off", "null", "y", "n"}
+
+
+def platform_names(letters: str) -> list[str]:
+    """Full platform names, in MWLI order, for a string of platform letters."""
+    return [PLATFORM_NAMES[l] for l in "MWLI" if l in letters]
+
+
+def yaml_scalar(value: str) -> str:
+    """A YAML scalar for one string: bare when unambiguous, quoted otherwise."""
+    if YAML_BARE.match(value) and value.lower() not in YAML_WORDS and not value.endswith(" "):
+        return value
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def frontmatter(fields: Iterable[tuple[str, object]]) -> list[str]:
+    """YAML frontmatter lines. Empty values are left out; lists become flow sequences."""
+    lines = ["---"]
+    for key, value in fields:
+        if value is None or value == "" or value == []:
+            continue
+        if isinstance(value, (list, tuple)):
+            lines.append(f"{key}: [" + ", ".join(yaml_scalar(str(v)) for v in value) + "]")
+        elif isinstance(value, int):
+            lines.append(f"{key}: {value}")
+        else:
+            lines.append(f"{key}: {yaml_scalar(str(value))}")
+    lines += ["---", ""]
+    return lines
 BADGE_STYLE = "8b0000"
 DEPRECATION_STYLE = "#fee"
 REPLACEMENT = re.compile(r"\b(?:use|try)\s+(.+?)\s+(?:class\s+|module\s+|function\s+|method\s+|property\s+|event\s+)?instead\b", re.I | re.S)
@@ -1072,17 +1103,19 @@ class Renderer:
         parts = [kind] if kind else []
         if header.topic:
             target = self.resolver.target(header.topic_href, from_dir) if header.topic_href else None
-            parts.append(f"[{header.topic}]({target})" if target else header.topic)
+            parts.append("Topic: " + (f"[{header.topic}]({target})" if target else header.topic))
         if header.plugin:
             target = self.resolver.target(header.plugin_href, from_dir) if header.plugin_href else None
-            parts.append(f"[{header.plugin}]({target})" if target else header.plugin)
+            parts.append("Plugin: " + (f"[{header.plugin}]({target})" if target else header.plugin))
         if header.since:
-            parts.append(f"since {header.since}")
+            parts.append(f"Since: {header.since}")
         if header.platforms:
-            parts.append(", ".join(PLATFORM_NAMES[l] for l in header.platforms))
+            parts.append("Platforms: " + ", ".join(platform_names(header.platforms)))
         if header.targets:
-            parts.append(header.targets)
-        parts.extend(f for f in flags if f not in ("deprecated",))
+            parts.append(f"Targets: {header.targets}")
+        shown = [f for f in flags if f != "deprecated"]
+        if shown:
+            parts.append("Flags: " + ", ".join(shown))
         return "*" + " · ".join(parts) + "*" if parts else ""
 
     def deprecation_lines(self, item_flags: Iterable[str], replacement_nodes, from_dir: str) -> list[str]:

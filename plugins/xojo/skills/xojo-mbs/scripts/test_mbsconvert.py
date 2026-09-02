@@ -389,9 +389,22 @@ class RendererTests(unittest.TestCase):
     def test_meta_line_and_deprecation(self):
         header = mc.Header(type="property", topic="Files", since="19.5", platforms="MWLI", targets="All")
         line = self.renderer.meta_line(header, "property", ["read-only", "deprecated"], "classes")
-        self.assertEqual(line, "*property · Files · since 19.5 · macOS, Windows, Linux, iOS · All · read-only*")
+        self.assertEqual(line, "*property · Topic: Files · Since: 19.5 · Platforms: macOS, Windows, Linux, iOS · Targets: All · Flags: read-only*")
         self.assertEqual(self.renderer.deprecation_lines(["deprecated"], ["Use X instead."], ""), ["**Deprecated.** Use X instead.", ""])
         self.assertEqual(self.renderer.deprecation_lines([], [], ""), [])
+
+    def test_frontmatter(self):
+        self.assertEqual(mc.yaml_scalar("CURLSMBS"), "CURLSMBS")
+        self.assertEqual(mc.yaml_scalar("9.8"), '"9.8"')
+        self.assertEqual(mc.yaml_scalar("No"), '"No"')
+        self.assertEqual(mc.yaml_scalar("Desktop, Console & Web"), '"Desktop, Console & Web"')
+        self.assertEqual(mc.yaml_scalar('say "hi"'), '"say \\"hi\\""')
+        self.assertEqual(mc.platform_names("IM"), ["macOS", "iOS"])
+        lines = mc.frontmatter([
+            ("name", "X"), ("since", "9.8"), ("platforms", mc.platform_names("MW")), ("flags", []),
+            ("replacement", ""), ("members", 0), ("targets", "All"),
+        ])
+        self.assertEqual(lines, ["---", "name: X", 'since: "9.8"', "platforms: [macOS, Windows]", "members: 0", "targets: All", "---", ""])
 
     def test_normalize_kind_and_first_sentence(self):
         self.assertEqual(mc.normalize_kind("shared method"), ("method", ["shared"]))

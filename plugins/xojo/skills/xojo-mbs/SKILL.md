@@ -109,10 +109,10 @@ An example project that uses a class: the class page ends with "Some examples us
 
 ## Reading a page
 
-The `path` column points at the file. Each class has two files:
+The `path` column points at the file. Every page starts with YAML frontmatter that names the item and its kind, topic, plugin, version added (`since`), platforms, targets, flags, deprecation replacement, superclass, member count, source page, and public URL, so a page read on its own carries its facts. Each class has two files:
 
 - `<class>.md` — the description, example code, and a table per member kind with one-line summaries. Read this file to learn what a class offers.
-- `<class>.members.md` — the full description of each member: its signature, plugin, platforms, version, deprecation notice, description, example, and cross-references. Read this file for one specific member. This file is much larger.
+- `<class>.members.md` — the full description of each member: its signature, a labeled line with its topic, plugin, version added, platforms, targets, and flags, then the deprecation notice, description, example, and cross-references. Read this file for one specific member. This file is much larger.
 
 Open the small file first. Member anchors match the `path` fragment, so `classes/curlsmbs.members.md#curl-curlsmbs-method-a1` lands on that member; grep for the anchor id.
 
@@ -120,7 +120,7 @@ Other folders: `controls/`, `modules/`, and `interfaces/` hold the same two file
 
 ## Citing the public page
 
-Every page exists online. The `source` column is the original page name and anchor; replace `.html` with `.shtml` and prefix the site:
+Every page exists online, and each page's frontmatter carries its `url`. The `source` column of the indexes is the original page name and anchor; replace `.html` with `.shtml` and prefix the site:
 
 ```
 class-curlsmbs.html                    → https://www.monkeybreadsoftware.net/class-curlsmbs.shtml

@@ -49,7 +49,7 @@ Exit codes: `0` current, `1` the listing or the download failed, `130` interrupt
 
 `classes.tsv` has one row per class, control, module, or interface: name, kind, topic, plugin, version added, platforms, targets, flags, deprecation replacement, superclass, member count, path, source page, and a one-line summary. `members.tsv` has one row per property, method, event, delegate, constant, and global function, with the same descriptive columns plus the signature. `topics.tsv`, `plugins.tsv`, `faq.tsv`, and `examples.tsv` index the smaller page families. All are tab-separated so one `grep` finds any symbol without parsing; `SKILL.md` teaches the agent the exact recipes.
 
-Every class becomes two Markdown files: a small one with the description and a summary table per member kind, and a large `*.members.md` one with the full description of every member, merged from the several pages the site spreads them over. The `source` column keeps the original page name and anchor, so a local row maps to a public URL.
+Every class becomes two Markdown files: a small one with the description and a summary table per member kind, and a large `*.members.md` one with the full description of every member, merged from the several pages the site spreads them over. Every page starts with YAML frontmatter that states the item's kind, topic, plugin, version added, platforms, targets, flags, source page, and public URL, and each member's entry repeats those facts on one labeled line, so a page read alone carries its context. The `source` column keeps the original page name and anchor, so a local row maps to a public URL.
 
 ## Progress
 
