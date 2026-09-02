@@ -23,7 +23,7 @@ python3 scripts/docs.py build    # convert it                 -> references/
 
 `sync` downloads the archive that Xojo publishes for each documentation build (about 180 MB) and imports the pieces it needs. On later runs it replays the archive's `ETag` and `Last-Modified` as a conditional request, so a re-sync is a few small requests and a no-op until the archive changes upstream. A successful sync records its time and release in `assets/documentation.xojo.com/sync-state.json`, which is what the weekly check reads.
 
-`build` converts the mirror into Markdown and the two indexes. It runs locally and takes a few seconds.
+`build` converts the mirror into Markdown and the two indexes. It runs locally and takes a few seconds. A repeat `build` does nothing until the mirror, the deprecation overrides, or the converter changes; `references/documentation/build-state.json` records what the last build read.
 
 The scripts use only the Python standard library and run on Python 3.9 or later.
 
@@ -46,8 +46,9 @@ When the archive host is unreachable and no usable mirror exists yet, `sync` boo
 
 | Flag | Meaning |
 | --- | --- |
-| `PATH` (positional) | Where to write. Default: `references/documentation/` |
+| `PATH` (positional) | Where to write. Default: `references/documentation/`. `build` owns the folders under it that the documentation names, `api/` and `topics/` among them, and deletes any Markdown there that it did not write |
 | `--source PATH` | The mirror to read. Default: `assets/documentation.xojo.com/` |
+| `--force` | Rebuild even when the output is already current |
 | `--include-all` | Also convert the pages excluded by default |
 
 `build` skips a handful of pages that add no reference material: Spanish translations of existing English pages, license boilerplate, drafts, and the site's own service pages. No API page is affected.

@@ -15,6 +15,7 @@ conditional requests.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -73,6 +74,7 @@ USER_AGENT = (
 # only the per-page live-site pass.
 ARCHIVE_RETRIES = 3
 SYNC_STATE_NAME = "sync-state.json"
+BUILD_STATE_NAME = "build-state.json"
 
 # What a user types from the skill root, which is where assets/ and
 # references/ live and therefore where the defaults make sense.
@@ -829,11 +831,49 @@ def first_sentence(page: Page, renderer: Renderer) -> str:
     return ""
 
 
-def prune_stale(dest: Path, expected: set[Path]) -> int:
+def build_inputs(source: Path) -> str:
+    """A digest of everything the output depends on.
+
+    The mirror (the inventory plus the name, size, and mtime of every
+    source page), the deprecation overrides, and the converter's own
+    sources. A build whose digest matches the last one has nothing to do.
+    """
+    digest = hashlib.sha256()
+    for path in [source / "objects.inv", OVERRIDES, *sorted(SCRIPT_DIR.glob("*.py"))]:
+        if path.name.startswith("test_"):
+            continue
+        digest.update(path.name.encode("utf-8"))
+        digest.update(path.read_bytes() if path.is_file() else b"")
+    sources = source / "_sources"
+    for path in sorted(sources.rglob("*.rst.txt")):
+        stat = path.stat()
+        digest.update(f"{path.relative_to(sources).as_posix()}\0{stat.st_size}\0{stat.st_mtime_ns}\n".encode("utf-8"))
+    return digest.hexdigest()
+
+
+def read_build_state(dest: Path) -> dict:
+    try:
+        return json.loads((dest / BUILD_STATE_NAME).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def write_build_state(dest: Path, inputs: str, include_all: bool) -> None:
+    state = {
+        "inputs": inputs,
+        "include_all": include_all,
+        "built": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+    (dest / BUILD_STATE_NAME).write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+
+
+def prune_stale(dest: Path, expected: set[Path], roots: set[str]) -> int:
     """Delete generated pages the current build no longer produces.
 
-    Only *.md files are candidates, so anything else that ends up in the
-    output folder -- a .DS_Store, say -- is never touched; the TSV indexes
+    Only *.md files under the top-level folders in `roots` (the folders the
+    documentation itself names, api/ and topics/ among them) are candidates.
+    Anything else in the output folder -- a .DS_Store, a page at the top
+    level, a folder of the user's own -- is never touched; the TSV indexes
     are fully rewritten every build and need no pruning. Directories the
     pruning empties are removed with their files.
 
@@ -847,7 +887,8 @@ def prune_stale(dest: Path, expected: set[Path]) -> int:
     """
     folded = {str(p).casefold() for p in expected}
     pruned = 0
-    for path in dest.rglob("*.md"):
+    folders = [dest / name for name in sorted(roots) if (dest / name).is_dir()]
+    for path in (p for top in folders for p in top.rglob("*.md")):
         # is_file(): a hostile docname like "api/foo.md/bar" creates a
         # *directory* named foo.md, which rglob("*.md") yields too.
         if path.is_file() and str(path).casefold() not in folded:
@@ -857,7 +898,7 @@ def prune_stale(dest: Path, expected: set[Path]) -> int:
         # Deepest first, so a directory whose only content was emptied
         # subdirectories goes too.
         for folder in sorted(
-            (p for p in dest.rglob("*") if p.is_dir()), reverse=True
+            (p for top in folders for p in [top, *top.rglob("*")] if p.is_dir()), reverse=True
         ):
             if not any(folder.iterdir()):
                 folder.rmdir()
@@ -876,6 +917,17 @@ def run_build(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return 1
+
+    inputs = build_inputs(source)
+    state = read_build_state(dest)
+    if (
+        not args.force
+        and state.get("inputs") == inputs
+        and state.get("include_all") == bool(args.include_all)
+        and (dest / "classes.tsv").is_file()
+    ):
+        print("references/ is already current; nothing to do (use --force to rebuild).")
+        return 0
 
     print(f"Building {source} -> {dest}\n")
 
@@ -1078,15 +1130,21 @@ def run_build(args: argparse.Namespace) -> int:
     )
     tsv(dest / "members.tsv", ("name", "kind", "signature", "flags", "deprecated_in", "replacement", "note", "path"), member_rows)
 
-    # `build` exclusively owns dest, so a page that produced no output this
-    # run -- dropped upstream, newly excluded, or left over from a one-time
-    # --include-all build -- is stale and can go. But only from a complete
-    # mirror: a page absent from a half-synced mirror produced no output
-    # either, and pruning then would mass-delete good pages. The same goes
-    # for a hollow inventory -- valid zlib but zero parseable pages leaves
-    # both `absent` and `pages` empty, and pruning against an empty
-    # `expected` would delete every generated page.
-    pruned = 0 if (absent or not pages) else prune_stale(dest, expected)
+    # `build` owns the top-level folders the inventory names, so a page there
+    # that produced no output this run -- dropped upstream, newly excluded, or
+    # left over from a one-time --include-all build -- is stale and can go.
+    # But only from a complete mirror: a page absent from a half-synced mirror
+    # produced no output either, and pruning then would mass-delete good
+    # pages. The same goes for a hollow inventory -- valid zlib but zero
+    # parseable pages leaves both `absent` and `pages` empty, and pruning
+    # against an empty `expected` would delete every generated page.
+    roots = {docname.split("/", 1)[0] for docname in docnames if "/" in docname}
+    complete = not absent and bool(pages)
+    pruned = prune_stale(dest, expected, roots) if complete else 0
+    # Only a complete build is worth remembering; an incomplete one must
+    # run again after the next sync.
+    if complete:
+        write_build_state(dest, inputs, bool(args.include_all))
 
     print(f"\nDone. {len(pages)} pages, {len(member_rows)} members.")
     if skipped:
@@ -1237,8 +1295,13 @@ def build_parser() -> argparse.ArgumentParser:
         nargs="?",
         default=DEFAULT_REFERENCES,
         metavar="PATH",
-        help="where to write the output (default: references/documentation/)",
+        help=(
+            "where to write the output (default: references/documentation/); "
+            "build owns the folders under it that the documentation names, "
+            "api/ and topics/ among them, and deletes any Markdown there it did not write"
+        ),
     )
+    build.add_argument("--force", action="store_true", help="rebuild even when the output is already current")
     build.add_argument(
         "--include-all",
         action="store_true",
