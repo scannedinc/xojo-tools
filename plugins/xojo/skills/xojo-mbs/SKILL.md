@@ -2,20 +2,23 @@
 name: xojo-mbs
 description: >-
   Look up the MBS Xojo Plugins from Monkeybread Software in a local copy of
-  their documentation. Use whenever Xojo code uses or could use an MBS class,
-  module, control, or function: every identifier of these plugins ends in
-  "MBS", such as CURLSMBS, DynaPDFMBS, SQLDatabaseMBS, NSWindowMBS,
-  WindowsMBS, or FolderItem.AbsolutePathMBS. Use it before calling any such
+  their documentation. Use only when the plugins are already in play: the
+  project's Xojo source uses identifiers ending in "MBS", such as CURLSMBS,
+  DynaPDFMBS, SQLDatabaseMBS, NSWindowMBS, or FolderItem.AbsolutePathMBS;
+  the user names MBS, Monkeybread, or one of the plugins; or MBS plugin
+  files sit in Xojo's Plugins folder. Then use it before calling any such
   symbol, to confirm it exists, get its exact signature, learn which plugin
   part and platforms it needs, and check whether it is deprecated and what
   replaced it. Also use for questions about what an MBS plugin offers, which
   plugin a class lives in, which MBS classes cover a topic like PDF, charts,
   SQL, barcodes, CURL, Cocoa, or Windows APIs, and for the shipped example
-  projects and FAQ. The plugins are large and change every release, so do
-  not answer from memory: look the symbol up here. Covers more than three
-  thousand classes and eighty thousand members across all the plugins, with
-  the topic, plugin, platforms, version added, and deprecation replacement
-  recorded per member. Xojo itself is covered by the xojo skill.
+  projects and FAQ. A developer may not own these plugins, so never use
+  this skill to add MBS to a project that has none unless the user asks.
+  The plugins are large and change every release, so do not answer from
+  memory: look the symbol up here. Covers more than three thousand classes
+  and eighty thousand members across all the plugins, with the topic,
+  plugin, platforms, version added, and deprecation replacement recorded per
+  member. Xojo itself is covered by the xojo skill.
 disable-model-invocation: false
 ---
 
@@ -28,6 +31,24 @@ The MBS Xojo Plugins are a product of Christian Schmitz Software GmbH, Nickenich
 **Every path below is relative to this skill's folder—the folder that holds this SKILL.md—not to the project you work in.** Run the commands from that folder, or prefix each path with its location.
 
 **Look facts up. Do not recall them.** The plugins expose tens of thousands of members that change every release, so a recalled signature is often wrong. The indexes below give the exact signature, the plugin, the platforms, and the replacement for a deprecated member.
+
+## Only where the plugins already are
+
+A Xojo developer may or may not own the MBS plugins, and a project that uses even one plugin class compiles only on machines that have that plugin installed. **Never introduce an MBS dependency into a project that has none unless the user asks for it.** Before writing the first MBS call, confirm the plugins are in play by at least one of these:
+
+- The project's source already uses identifiers ending in `MBS`. In a text-format project this finds them: `grep -rlE '[A-Za-z0-9_]+MBS\b' /path/to/project`.
+- The user named the plugins, Monkeybread Software, or one of the products, such as DynaPDF or ChartDirector.
+- MBS plugin files exist in the Plugins folder beside the Xojo application, or in a subfolder of it, named like `MBS Xojo Main Plugin.xojo_plugin`. Each installed Xojo version has its own Plugins folder, and the version part of the folder name varies (`Xojo 2026r2`, `xojo2026r2.1_arm64`), so search with a wildcard:
+
+  ```sh
+  find /Applications -maxdepth 6 -name 'MBS*.xojo_plugin' 2>/dev/null | head        # macOS
+  find /opt/xojo -maxdepth 4 -name 'MBS*.xojo_plugin' 2>/dev/null | head            # Linux, e.g. /opt/xojo/xojo2026r2.1_arm64/Plugins
+  Get-ChildItem 'C:\Program Files\Xojo\*\Plugins' -Recurse -Filter 'MBS*.xojo_plugin'   # Windows, e.g. C:\Program Files\Xojo\Xojo 2026r2\Plugins
+  ```
+
+  When several Xojo versions are installed, the one the project builds with is what counts; ask when it is not clear which that is.
+
+When none of these hold and the task would need a plugin, do the work with Xojo's own classes where they suffice. When it is unclear whether the user wants the plugins involved, for example because the plugin files are installed but the project does not use them yet, or the task is far easier with a plugin, just ask whether they want to use the MBS plugins for it.
 
 ## First use and refresh
 

@@ -2,6 +2,8 @@
 
 This skill gives an AI agent a local, searchable copy of the documentation of the indispensable [MBS Xojo Plugins](https://www.monkeybreadsoftware.net) by Monkeybread Software. The agent greps a few index files to find any class, member, global function, topic, or plugin, then reads only the one Markdown page it needs. It complements the `xojo` skill, which covers Xojo itself.
 
+A Xojo developer may or may not own these plugins, so the skill tells the agent to use them only where they already are: when the project's source uses MBS identifiers, when you name the plugins, or when the plugin files sit in Xojo's Plugins folder. The agent does not add an MBS dependency to a project that has none unless you ask.
+
 ## Layout
 
 | Folder | Contents |

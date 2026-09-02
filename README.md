@@ -14,7 +14,7 @@ The plugin contains five Agent Skills:
 | [`xojo-lint`](plugins/xojo/skills/xojo-lint/) | Validates Xojo project files in text format and repairs safe serialization details. Made for use in editors, agents, and pre-commit hooks. |
 | [`xojo-migrate`](plugins/xojo/skills/xojo-migrate/) | Converts Xojo source code from API 1.0, which Xojo calls "pre-API 2.0", to API 2.0, with vetted, confidence-tiered conversion rules, and knows which changes a rename does not fix. |
 
-The agent uses `xojo`, `xojo-mbs`, `xojo-ide`, and `xojo-lint` on its own. You start `xojo-migrate` yourself, because it rewrites a whole project. In Claude Code, run `/xojo:xojo-migrate`; the `xojo:` prefix is the plugin name. In Codex, write `$xojo-migrate` in your message.
+The agent uses `xojo`, `xojo-mbs`, `xojo-ide`, and `xojo-lint` on its own, though it turns to `xojo-mbs` only when a project already uses the plugins or you ask for them, since not every Xojo installation has them. You start `xojo-migrate` yourself, because it rewrites a whole project. In Claude Code, run `/xojo:xojo-migrate`; the `xojo:` prefix is the plugin name. In Codex, write `$xojo-migrate` in your message.
 
 ## Install
 
