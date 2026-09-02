@@ -213,7 +213,6 @@ class BlockTests(unittest.TestCase):
         item = self.items[0]
         self.assertEqual(item.title, "BaseURL as String")
         self.assertEqual(item.name, "BaseURL")
-        self.assertEqual(item.signature, "as String")
         self.assertEqual(item.kind, "property")
 
     def test_header_table(self):
@@ -246,7 +245,7 @@ class BlockTests(unittest.TestCase):
         self.assertEqual(len(items), 1)
         self.assertEqual(items[0].group, "Rounding Methods")
         self.assertEqual(items[0].name, "kCMTimeRoundingMethod_Default")
-        self.assertEqual(items[0].signature, "= 1")
+        self.assertEqual(items[0].title, "kCMTimeRoundingMethod_Default = 1")
         self.assertEqual(items[0].kind, "const")
         self.assertEqual(items[0].header.platforms, "")
 
@@ -412,6 +411,13 @@ class RendererTests(unittest.TestCase):
         self.assertEqual(mc.normalize_kind("global method"), ("global", []))
         self.assertEqual(mc.first_sentence("Reads e.g. 10.5 units. Then more."), "Reads e.g. 10.5 units.")
         self.assertEqual(mc.first_sentence("No period here"), "No period here")
+        # An abbreviation's period is not a sentence end, whatever follows it.
+        self.assertEqual(
+            mc.first_sentence('The media type of the media data, e.g. "video/mp4". More.'),
+            'The media type of the media data, e.g. "video/mp4".',
+        )
+        self.assertEqual(mc.first_sentence("Returns the count, i.e. The number of items. More."), "Returns the count, i.e. The number of items.")
+        self.assertEqual(mc.first_sentence("Sizes, dates etc. Also more."), "Sizes, dates etc.")
 
 
 if __name__ == "__main__":

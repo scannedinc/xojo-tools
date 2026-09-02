@@ -19,14 +19,13 @@ import argparse
 import json
 import os
 import re
-import shutil
 import sys
 import time
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-from helptext import HelpConfig, HelpfulParser, SECONDS_MAX, nonneg_int
+from helptext import HelpConfig, HelpfulParser, SECONDS_MAX
 from httpclient import RequestError, Session
 from progress import Progress, megabytes
 from mbsconvert import (
@@ -41,6 +40,7 @@ from mbsconvert import (
     Renderer,
     Resolver,
     decode,
+    escape_cell,
     first_sentence,
     frontmatter,
     member_anchor,
@@ -65,6 +65,8 @@ LISTING_URL = "https://www.monkeybreadsoftware.de/xojo/download/plugin/"
 SITE_URL = "https://www.monkeybreadsoftware.net/"
 ZIP_NAME = re.compile(r"^MBS-Xojo-Plugins-docs(\d+)\.zip$")
 ZIP_LINK = re.compile(r'href="(MBS-Xojo-Plugins-docs(\d+)\.zip)"')
+# The element, not the word: a member named undoMenuItemTitle must not match.
+ITEM_TITLE = re.compile(rb'class="?ItemTitle')
 SCRIPT_DIR = Path(__file__).resolve().parent
 SKILL_DIR = SCRIPT_DIR.parent
 DEFAULT_ASSETS = SKILL_DIR / "assets" / "monkeybreadsoftware.de"
@@ -72,13 +74,15 @@ DEFAULT_REFERENCES = SKILL_DIR / "references" / "documentation"
 SYNC_STATE_NAME = "sync-state.json"
 BUILD_STATE_NAME = "build-state.json"
 # Bump when the conversion changes, so an existing build is redone.
-CONVERTER_VERSION = 2
+CONVERTER_VERSION = 3
 USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0 Safari/605.1.15"
 )
 DOWNLOAD_RETRIES = 3
 HTML_FOLDER = "HTML files/files/"
 RELEASE_NOTES = "Release Notes.html"
+# The folders build writes under dest; prune_stale never looks outside them.
+OUTPUT_DIRS = (*FAMILY_DIR.values(), "globals", "faq", "examples", "topics", "plugins")
 
 DOCS_PROG = "python3 scripts/mbsdocs.py"
 DOCS_COLOR_ENV = "XOJO_DOCS_COLOR"
@@ -218,29 +222,33 @@ def download_archive(session: Session, url: str, target: Path, timeout: float) -
     """Download to a .part file and rename, so a truncated file never counts."""
     tmp = target.with_name(target.name + ".part")
     last: Exception | None = None
-    for attempt in range(1, DOWNLOAD_RETRIES + 2):
-        try:
-            with session.get(url, timeout=timeout) as response:
-                if response.status_code != 200:
-                    raise RequestError(f"HTTP {response.status_code}")
-                total = int(response.headers.get("Content-Length") or 0)
-                received = 0
-                with Progress("Downloading", total) as bar, tmp.open("wb") as handle:
-                    for chunk in response.iter_content(chunk_size=65536):
-                        handle.write(chunk)
-                        received += len(chunk)
-                        bar.update(received, megabytes(received, total))
-                if total and received != total:
-                    raise RequestError(f"short read: {received} of {total} bytes")
-            os.replace(tmp, target)
-            return
-        except RequestError as exc:
-            last = exc
-            tmp.unlink(missing_ok=True)
-            if attempt <= DOWNLOAD_RETRIES:
-                print(f"  download failed ({exc}); retrying", file=sys.stderr)
-                time.sleep(2.0 ** (attempt - 1))
-    raise RequestError(str(last) if last else "download failed")
+    try:
+        for attempt in range(1, DOWNLOAD_RETRIES + 2):
+            try:
+                with session.get(url, timeout=timeout) as response:
+                    if response.status_code != 200:
+                        raise RequestError(f"HTTP {response.status_code}")
+                    total = int(response.headers.get("Content-Length") or 0)
+                    received = 0
+                    with Progress("Downloading", total) as bar, tmp.open("wb") as handle:
+                        for chunk in response.iter_content(chunk_size=65536):
+                            handle.write(chunk)
+                            received += len(chunk)
+                            bar.update(received, megabytes(received, total))
+                    if total and received != total:
+                        raise RequestError(f"short read: {received} of {total} bytes")
+                os.replace(tmp, target)
+                return
+            except RequestError as exc:
+                last = exc
+                if attempt <= DOWNLOAD_RETRIES:
+                    print(f"  download failed ({exc}); retrying", file=sys.stderr)
+                    time.sleep(2.0 ** (attempt - 1))
+        raise RequestError(str(last) if last else "download failed")
+    finally:
+        # Whatever ended the download (an error, a disk problem, Ctrl-C),
+        # a partial file never survives it.
+        tmp.unlink(missing_ok=True)
 
 
 def run_sync(args: argparse.Namespace) -> int:
@@ -271,30 +279,30 @@ def run_sync(args: argparse.Namespace) -> int:
     print(f"Newest release: {version_label(number)} ({filename})")
 
     target = root / filename
-    if not args.force and target.exists() and (current is None or current[0] <= number) and archive_is_usable(target):
-        print(f"  {filename} is already downloaded\n")
-        write_sync_state(root, number, filename)
-        print("Archive is current. Run `build` to refresh references/.")
-        return 0
     if current and current[0] > number and not args.force and args.release is None:
-        print(f"  a newer local archive exists ({current[1].name}); keeping it\n")
-        write_sync_state(root, current[0], current[1].name)
-        return 0
-
-    try:
-        download_archive(session, LISTING_URL + filename, target, args.timeout)
-    except KeyboardInterrupt:
-        print("\nInterrupted.", file=sys.stderr)
-        return 130
-    except RequestError as exc:
-        print(f"Download failed ({exc}).", file=sys.stderr)
-        return 1
-    print(f"  downloaded {target.stat().st_size // (1024 * 1024)} MB")
-    if not archive_is_usable(target):
-        target.unlink(missing_ok=True)
-        print(f"{filename} is not a usable documentation archive; deleted.", file=sys.stderr)
-        return 1
-    for other_number, other in local_archives(root):
+        if archive_is_usable(current[1]):
+            print(f"  a newer local archive exists ({current[1].name}); keeping it\n")
+            write_sync_state(root, current[0], current[1].name)
+            print("Archive is current. Run `build` to refresh references/.")
+            return 0
+        print(f"  {current[1].name} is not a usable documentation archive; replacing it")
+    if not args.force and target.exists() and archive_is_usable(target):
+        print(f"  {filename} is already downloaded")
+    else:
+        try:
+            download_archive(session, LISTING_URL + filename, target, args.timeout)
+        except RequestError as exc:
+            print(f"Download failed ({exc}).", file=sys.stderr)
+            return 1
+        except OSError as exc:
+            print(f"Could not write {target} ({exc}).", file=sys.stderr)
+            return 1
+        print(f"  downloaded {target.stat().st_size // (1024 * 1024)} MB")
+        if not archive_is_usable(target):
+            target.unlink(missing_ok=True)
+            print(f"{filename} is not a usable documentation archive; deleted.", file=sys.stderr)
+            return 1
+    for _, other in local_archives(root):
         if other != target:
             other.unlink()
             print(f"  removed {other.name}")
@@ -380,14 +388,20 @@ def tsv(path: Path, header: tuple[str, ...], rows: list[tuple[str, ...]]) -> Non
 
 
 def prune_stale(dest: Path, expected: set[Path]) -> int:
+    """Delete the Markdown in the build's own folders that this build did not write."""
     folded = {str(p).casefold() for p in expected}
     pruned = 0
-    for path in dest.rglob("*.md"):
-        if path.is_file() and str(path).casefold() not in folded:
-            path.unlink()
-            pruned += 1
+    folders = [dest / name for name in OUTPUT_DIRS if (dest / name).is_dir()]
+    for folder in folders:
+        for path in folder.rglob("*.md"):
+            if path.is_file() and str(path).casefold() not in folded:
+                path.unlink()
+                pruned += 1
     if pruned:
-        for folder in sorted((p for p in dest.rglob("*") if p.is_dir()), reverse=True):
+        for folder in sorted((p for top in folders for p in top.rglob("*") if p.is_dir()), reverse=True):
+            if not any(folder.iterdir()):
+                folder.rmdir()
+        for folder in folders:
             if not any(folder.iterdir()):
                 folder.rmdir()
     return pruned
@@ -461,10 +475,12 @@ class Build:
         self.plugin_rows: list[tuple[str, ...]] = []
         self.faq_rows: list[tuple[str, ...]] = []
         self.example_rows: list[tuple[str, ...]] = []
+        self.blocks: dict[str, list[Item]] = {}          # global and FAQ pages
         self.expected: set[Path] = set()
         self.written = 0
         self.member_count = 0
         self.missing_blocks = 0
+        self.empty_pages = 0
         # Everything a topic lists: (topic name) -> lists of rows.
         self.topic_classes: dict[str, list[tuple[str, str, str, str]]] = {}
         self.topic_globals: dict[str, list[tuple[str, str, str]]] = {}
@@ -478,10 +494,9 @@ class Build:
         with Progress("Reading", len(bases)) as bar:
             for index, base in enumerate(bases, 1):
                 kind = classify(base)
-                # A page named like a class page can be a member page of a
-                # Xojo class MBS extends: control-calayermbs.html documents
-                # Control.CALayerMBS. A member page carries item titles.
-                if kind == "class" and b"ItemTitle" in self.archive.read(base):
+                # control-calayermbs.html documents Control.CALayerMBS: a page
+                # named like a class page but holding member blocks.
+                if kind == "class" and ITEM_TITLE.search(self.archive.read(base)):
                     kind = "member"
                 if kind == "class":
                     page = parse_class_page(base, parse_html(self.archive.text(base)))
@@ -517,37 +532,34 @@ class Build:
                         self.pages[base] = f"globals/{base}.md"
                 if index % 50 == 0 or index == len(bases):
                     bar.update(index, f"{index}/{len(bases)}")
-        # Class listings name the member pages too; they fill any gap the
-        # "Back to" link left, and they attach an unlisted -const page.
-        for base, page in self.classes.items():
-            for ref in page.members:
-                if ref.page not in self.owners and ref.page in self.archive.pages and classify(ref.page) == "member":
-                    self.owners[ref.page] = base
-                    self.member_pages.setdefault(base, []).append(ref.page)
-                    if ref.page in self.unowned:
-                        self.unowned.remove(ref.page)
-                        self.pages.pop(ref.page, None)
-            const_base = base + "-const"
-            if const_base in self.const_pages and const_base not in page.const_pages:
-                page.const_pages.append(const_base)
-        for listing, flag in (("classes-unsafe", True),):
-            if listing in self.archive.pages:
-                root = parse_html(self.archive.text(listing))
-                for a in root.find_all("a"):
-                    base = split_link(a.attrs.get("href", ""))[0]
-                    if base in self.classes:
-                        self.console_unsafe.add(base)
+        # A global or FAQ page without an item block gets no file. Decide that
+        # now, before any link is resolved through self.pages.
+        for base in sorted(self.globals) + sorted(self.unowned) + sorted(self.faqs):
+            items = parse_blocks(base, parse_html(self.archive.text(base)))
+            if items:
+                self.blocks[base] = items
+            else:
+                self.pages.pop(base, None)
+                self.empty_pages += 1
+        self.globals = [b for b in self.globals if b in self.blocks]
+        self.unowned = [b for b in self.unowned if b in self.blocks]
+        self.faqs = [b for b in self.faqs if b in self.blocks]
+        if "classes-unsafe" in self.archive.pages:
+            root = parse_html(self.archive.text("classes-unsafe"))
+            for a in root.find_all("a"):
+                base = split_link(a.attrs.get("href", ""))[0]
+                if base in self.classes:
+                    self.console_unsafe.add(base)
         part_owner = {}
-        for base, part in self.parts.items():
+        for base in self.parts:
             for plugin_base, plugin in self.plugins.items():
                 if any(source == base for _, source in plugin.parts):
                     part_owner[base] = plugin_base
                     break
         resolver = Resolver(self.pages, self.owners, part_owner)
         resolver.site_url = SITE_URL
-        # Some pages link a delegate as delegate-<class>-<name>.html when its
-        # block lives on a <topic>-<class>-<name>.html page; point the alias
-        # at that block.
+        # A delegate linked as delegate-<class>-<name>.html has its block on
+        # a <topic>-<class>-<name>.html page; alias the link to that block.
         for base, page in self.classes.items():
             members_out = self.pages[base][: -len(".md")] + ".members.md"
             for ref in page.members:
@@ -559,7 +571,6 @@ class Build:
     # -- pass 2: classes with their members ---------------------------------
 
     def convert_classes(self) -> None:
-        renderer = self.renderer
         with Progress("Classes", len(self.classes)) as bar:
             for index, base in enumerate(sorted(self.classes), 1):
                 page = self.classes[base]
@@ -580,14 +591,16 @@ class Build:
                     items[(member_page, item.anchor)] = item
                 else:
                     items[(member_page, f"x{len(items)}")] = item
-        consts: dict[str, ConstRow] = {}
+        # name -> (row, the page it was read from); ConstRow.page is the member
+        # page a listing links, which the dedup below needs.
+        consts: dict[str, tuple[ConstRow, str]] = {}
         for const_page in page.const_pages:
             for row in self.const_pages.get(const_page, []):
-                consts.setdefault(row.name.lower(), row)
+                consts.setdefault(row.name.lower(), (row, const_page))
         for row in page.inline_consts:
             if (row.page, row.anchor) in items or row.name.lower() in consts:
                 continue
-            consts.setdefault(row.name.lower(), row)
+            consts.setdefault(row.name.lower(), (row, page.source))
 
         # Merge what the class listing says with what the member page says.
         summaries: dict[tuple[str, str], str] = {}
@@ -660,15 +673,15 @@ class Build:
                 )
             )
             rows_by_kind.setdefault(kind, []).append(
-                f"| [{item.name}]({relative(members_out, from_dir)}#{anchor_id}) | {escape(signature)} | {escape(summary)} |"
+                f"| [{item.name}]({relative(members_out, from_dir)}#{anchor_id}) | {escape_cell(signature)} | {escape_cell(summary)} |"
             )
             if page.extension and item.header.topic:
                 self.topic_extensions.setdefault(item.header.topic, []).append((qualified, path, summary))
         if consts:
             if current_kind != "constant":
                 member_lines += ["", "## Constants", "", '<a id="constants"></a>', ""]
-            for name in sorted(consts, key=lambda n: consts[n].name.lower()):
-                row = consts[name]
+            for name in sorted(consts, key=lambda n: consts[n][0].name.lower()):
+                row, const_source = consts[name]
                 anchor_id = f"const-{name}"
                 description = " ".join(renderer.paragraph_lines(row.description_nodes, from_dir))
                 member_lines += [f'<a id="{anchor_id}"></a>', "", f"**{row.name}** = {row.value}", ""]
@@ -680,11 +693,11 @@ class Build:
                     (
                         qualified, "constant", f"= {row.value}", page.item.header.topic, page.item.header.plugin, "",
                         page.item.header.platforms, page.item.header.targets, "", "",
-                        f"{members_out}#{anchor_id}", f"{page.source}-const.html", summary,
+                        f"{members_out}#{anchor_id}", f"{const_source}.html", summary,
                     )
                 )
                 rows_by_kind.setdefault("constant", []).append(
-                    f"| [{row.name}]({relative(members_out, from_dir)}#{anchor_id}) | {escape(row.value)} | {escape(summary)} |"
+                    f"| [{row.name}]({relative(members_out, from_dir)}#{anchor_id}) | {escape_cell(row.value)} | {escape_cell(summary)} |"
                 )
 
         count = sum(len(v) for v in rows_by_kind.values())
@@ -758,10 +771,7 @@ class Build:
             for index, base in enumerate(bases, 1):
                 out = self.pages[base]
                 from_dir = out.rsplit("/", 1)[0]
-                items = parse_blocks(base, parse_html(self.archive.text(base)))
-                if not items:
-                    self.pages.pop(base, None)
-                    continue
+                items = self.blocks[base]
                 title = items[0].name
                 if len(items) > 1 and any(i.name != items[0].name for i in items):
                     title = base
@@ -808,10 +818,7 @@ class Build:
             for index, base in enumerate(sorted(self.faqs), 1):
                 out = self.pages[base]
                 from_dir = out.rsplit("/", 1)[0]
-                items = parse_blocks(base, parse_html(self.archive.text(base)))
-                if not items:
-                    self.pages.pop(base, None)
-                    continue
+                items = self.blocks[base]
                 lines = []
                 for item in items:
                     question = squash(renderer.inline(item.title_nodes, from_dir, plain=True))
@@ -830,7 +837,6 @@ class Build:
                 bar.update(index, f"{index}/{len(self.faqs)}")
 
     def convert_examples(self) -> None:
-        renderer = self.renderer
         with Progress("Examples", len(self.examples)) as bar:
             for index, base in enumerate(sorted(self.examples), 1):
                 out = self.pages[base]
@@ -865,7 +871,6 @@ class Build:
             classes = self.topic_classes.get(topic.name, [])
             globals_ = self.topic_globals.get(topic.name, [])
             extensions = self.topic_extensions.get(topic.name, [])
-            platforms = ""
             for family in FAMILIES:
                 rows = [c for c in classes if c[0] == family]
                 if not rows:
@@ -993,10 +998,6 @@ class Build:
             (self.dest / "examples.tsv").unlink(missing_ok=True)
 
 
-def escape(text: str) -> str:
-    return squash(text).replace("|", "\\|")
-
-
 def strip_name(rendered: str, name: str) -> str:
     """The signature after the member name, when the name is plain or a link."""
     if rendered.startswith(name):
@@ -1060,9 +1061,6 @@ def run_build(args: argparse.Namespace) -> int:
         build.convert_plugins()
         build.convert_release_notes()
         build.write_indexes()
-    except KeyboardInterrupt:
-        print("\nInterrupted.", file=sys.stderr)
-        return 130
     finally:
         archive.close()
 
@@ -1072,6 +1070,8 @@ def run_build(args: argparse.Namespace) -> int:
     print(f"  {build.written} files written or updated")
     if build.missing_blocks:
         print(f"  {build.missing_blocks} members are listed on a class page but have no description block")
+    if build.empty_pages:
+        print(f"  {build.empty_pages} global or FAQ pages have no item block and got no file")
     if pruned:
         print(f"  {pruned} stale files pruned")
     print(f"  {dest / 'classes.tsv'}")
@@ -1149,7 +1149,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     build.add_argument(
         "dest", nargs="?", default=DEFAULT_REFERENCES, metavar="PATH",
-        help="where to write the output (default: references/documentation/)",
+        help=(
+            "where to write the output (default: references/documentation/); "
+            "build owns the %s folders under it and deletes any Markdown there it did not write"
+            % ", ".join(OUTPUT_DIRS)
+        ),
     )
     build.add_argument(
         "--source", default=DEFAULT_ASSETS, metavar="PATH",
@@ -1174,7 +1178,11 @@ def main(argv: list[str]) -> int:
     if not getattr(args, "command", None):
         parser.print_help()
         return 0
-    return args.func(args)
+    try:
+        return args.func(args)
+    except KeyboardInterrupt:
+        print("\nInterrupted.", file=sys.stderr)
+        return 130
 
 
 if __name__ == "__main__":

@@ -50,11 +50,11 @@ When none of these hold and the task would need a plugin, do the work with Xojo'
 The documentation is generated, not committed, so a fresh install has no `references/documentation/` folder. Before the first lookup, and about once a week after that, run this from the skill root:
 
 ```sh
-find assets/monkeybreadsoftware.de/sync-state.json -mtime -7 2>/dev/null | grep -q . \
-  || (python3 scripts/mbsdocs.py sync && python3 scripts/mbsdocs.py build)
+(find assets/monkeybreadsoftware.de/sync-state.json -mtime -7 2>/dev/null | grep -q . \
+  || python3 scripts/mbsdocs.py sync); python3 scripts/mbsdocs.py build
 ```
 
-The `find` test passes when the last successful check is less than a week old, and then nothing runs. Otherwise `sync` reads the publisher's download listing and downloads the newest documentation archive only when it is newer than the one on disk, and `build` converts it, or does nothing when the output is already current. If the network is unavailable and `references/documentation/` exists, continue with the local copy and tell the user it may be stale. `references/documentation/build-state.json` records which plugin version the copy describes.
+The `find` test passes when the last successful check is less than a week old, and then `sync` is skipped. Otherwise `sync` reads the publisher's download listing and downloads the newest documentation archive only when it is newer than the one on disk. `build` always runs: it converts the archive, or does nothing when the output is already current, so an interrupted or failed build is finished on the next run. If the network is unavailable and `references/documentation/` exists, continue with the local copy and tell the user it may be stale. `references/documentation/build-state.json` records which plugin version the copy describes.
 
 ## Start here
 
@@ -118,7 +118,7 @@ Which plugin does a class need, and what else is in that plugin?
 
 ```
 grep -i '^NSWindowMBS\b' references/documentation/classes.tsv | cut -f4
-cat references/documentation/plugins/mbsmaccocoaplugin.md
+cat references/documentation/plugins/mbsmacbaseplugin.md
 ```
 
 An example project that uses a class: the class page ends with "Some examples using this class", and `examples.tsv` lists every project with the plugins it needs.

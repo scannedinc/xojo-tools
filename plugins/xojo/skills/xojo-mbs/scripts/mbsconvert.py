@@ -81,12 +81,8 @@ class Node:
         self.attrs = attrs or {}
         self.children: list = []  # Node | str
 
-    def __repr__(self) -> str:  # pragma: no cover - debugging aid
+    def __repr__(self) -> str:  # pragma: no cover (debugging aid)
         return f"<{self.tag} {self.attrs} {len(self.children)} children>"
-
-    @property
-    def cls(self) -> str:
-        return self.attrs.get("class", "")
 
     def elements(self, tag: str | None = None) -> list["Node"]:
         """Direct element children, optionally of one tag."""
@@ -237,6 +233,8 @@ DEPRECATION_STYLE = "#fee"
 REPLACEMENT = re.compile(r"\b(?:use|try)\s+(.+?)\s+(?:class\s+|module\s+|function\s+|method\s+|property\s+|event\s+)?instead\b", re.I | re.S)
 DEPRECATION_LEAD = re.compile(r"^\s*This item is deprecated and should no longer be used\.?\s*", re.I)
 NAME = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)")
+# Text that ends this way is mid-sentence, whatever follows the period.
+ABBREVIATION = re.compile(r"(?:^|[\s(])(?:e\.g|i\.e|vs|cf)$", re.I)
 PAGE_LINK = re.compile(r"^([^#?]*?)(?:\.s?html)?(?:#(.*))?$")
 
 
@@ -342,10 +340,6 @@ class Item:
     def name(self) -> str:
         match = NAME.match(self.title)
         return match.group(1) if match else self.title.strip()
-
-    @property
-    def signature(self) -> str:
-        return squash(self.title[len(self.name):]) if self.title.strip().startswith(self.name) else squash(self.title)
 
     @property
     def kind(self) -> str:
@@ -831,10 +825,12 @@ def first_sentence(text: str) -> str:
     text = squash(text)
     if not text:
         return ""
-    # Sentence end: a period followed by whitespace and an uppercase letter or
-    # a newline; a period inside "e.g." or "10.5" does not end a sentence.
-    match = re.search(r"\.(?=\s+[A-Z(\"'])", text)
-    return text[: match.end()] if match else text
+    # A period ends the sentence when a capital, quote, or parenthesis follows
+    # and it does not close an abbreviation such as "e.g." or "i.e.".
+    for match in re.finditer(r"\.(?=\s+[A-Z(\"'])", text):
+        if not ABBREVIATION.search(text[: match.start()]):
+            return text[: match.end()]
+    return text
 
 
 class Resolver:

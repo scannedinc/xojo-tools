@@ -36,13 +36,13 @@ The scripts use only the Python standard library and run on Python 3.9 or later.
 | `--release NNN` | Download a specific release by archive number, for example `263` for version 26.3 |
 | `--timeout SECONDS` | Per-request timeout |
 
-Exit codes: `0` current, `1` the listing or the download failed, `130` interrupted. When the listing is unreachable and an archive is already on disk, `sync` leaves it alone and exits `1`, so a chained `build` does not run and the existing output stays as it is.
+Exit codes: `0` current, `1` the listing or the download failed, `130` interrupted. When the listing is unreachable and an archive is already on disk, `sync` leaves it alone and exits `1`; a `build` that follows finds the same archive and the existing output stays as it is.
 
 ### `build` flags
 
 | Flag | Meaning |
 | --- | --- |
-| `PATH` (positional) | Where to write. Default: `references/documentation/` |
+| `PATH` (positional) | Where to write. Default: `references/documentation/`. `build` owns the `classes/`, `controls/`, `modules/`, `interfaces/`, `globals/`, `faq/`, `examples/`, `topics/`, and `plugins/` folders under it and deletes any Markdown there that it did not write |
 | `--source PATH` | The folder holding the archive. Default: `assets/monkeybreadsoftware.de/` |
 | `--force` | Rebuild even when the output is already current |
 | `--no-examples` | Leave out the example project listings |

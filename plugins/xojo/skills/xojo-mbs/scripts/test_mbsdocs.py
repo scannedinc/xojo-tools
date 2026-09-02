@@ -9,10 +9,16 @@ What they pin:
 - page basenames classify into the families the build converts or skips
 - archive validation rejects a zip without the documentation folder
 - sync-state.json is rewritten on every successful check, so the weekly
-  refresh gate in SKILL.md sees a fresh file even when nothing changed
+  sync gate in SKILL.md sees a fresh file even when nothing changed
+- sync keeps a usable newer local archive, replaces an unusable one, and
+  never re-downloads a pinned release that is already on disk
+- a failed download leaves no .part file behind, and a disk error is
+  reported rather than raised
 - a full build of a small synthetic archive writes every page family, the
   indexes, and the build state, and a repeat build is a no-op; prune only
-  removes generated pages the build no longer produces
+  removes generated pages in the build's own folders
+- a class page whose only "ItemTitle" is inside a member name stays a
+  class page, and constant rows cite the page they were read from
 
 Run:  python3 test_mbsdocs.py
 """
@@ -125,6 +131,33 @@ Last modified Tue, 13th Oct 2025.<BR>
 
 UNSAFE_PAGE = HEAD + '<H3>The classes, console unsafe:</H3><ul><li class="M"><a href="class-abaccountmbs.html">class ABAccountMBS</A></li></ul>' + FOOT
 
+# A class page whose member names contain "ItemTitle", with an inline
+# constant table and no -const page.
+UNDO_CLASS_PAGE = HEAD + """
+<H3>NSUndoManagerMBS class</H3>
+<div class="M">
+""" + HEADER_TABLE.format(type="class") + """
+The undo manager.<BR>
+</div>
+<ul>
+<li class="M">property <A href="cocoatext-nsundomanagermbs-property.html#u1" title="The undo menu title.">undoMenuItemTitle</A> as String</li>
+<LI>Constants<UL></UL></LI>
+</ul>
+<table cellpadding=2 cellspacing=2>
+<tr><th>Constant</th><th>Value</th><th>Description</th></tr>
+<tr class="M"><td valign=top>kUndoLimit</td><td valign=top align=Right> 3</td><td valign=top>The limit.<BR></td></tr>
+</table>
+""" + FOOT
+
+UNDO_PROPERTY_PAGE = HEAD + """
+<p>Back to <A href="class-nsundomanagermbs.html">NSUndoManagerMBS</a> class.  </p>
+<div class="M">
+<p class=ItemTitle><b><a href="class-nsundomanagermbs.html">NSUndoManagerMBS</a>.<A name="u1">undoMenuItemTitle as String</A></b></p>
+""" + HEADER_TABLE.format(type="property") + """
+The undo menu title.<BR>
+</div>
+""" + FOOT
+
 NOTES_PAGE = """<!DOCTYPE HTML><html><head><meta charset="utf-8"><title>Release notes</title></head><body>
 <H2>Monkeybread Xojo Plugins - Release notes</H2>
 <A name="history"><H3>Version history:</H3></A>
@@ -150,6 +183,8 @@ PAGES = {
     "faq-apiclientnotsupported.html": FAQ_PAGE,
     "example-maccocoa-addressbook-groupsforaccountstest.html": EXAMPLE_PAGE,
     "classes-unsafe.html": UNSAFE_PAGE,
+    "class-nsundomanagermbs.html": UNDO_CLASS_PAGE,
+    "cocoatext-nsundomanagermbs-property.html": UNDO_PROPERTY_PAGE,
     "index.html": HEAD + FOOT,
     "redirect-Window.html": "<html><body>redirect</body></html>",
 }
@@ -266,6 +301,92 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(json.loads((self.dir / mbsdocs.SYNC_STATE_NAME).read_text())["release"], 263)
 
+    def sync(self, **overrides):
+        args = argparse.Namespace(dest=self.dir, force=False, release=None, timeout=1.0)
+        for key, value in overrides.items():
+            setattr(args, key, value)
+        out = io.StringIO()
+        with mock.patch.object(mbsdocs, "fetch_listing", return_value=LISTING):
+            with mock.patch.object(mbsdocs, "download_archive") as download:
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                    code = mbsdocs.run_sync(args)
+        return code, out.getvalue(), download
+
+    def state(self):
+        return json.loads((self.dir / mbsdocs.SYNC_STATE_NAME).read_text())
+
+    def test_sync_keeps_a_usable_newer_local_archive(self):
+        make_archive(self.dir, 263)
+        make_archive(self.dir, 264)
+        code, out, download = self.sync()
+        self.assertEqual(code, 0)
+        self.assertIn("keeping it", out)
+        download.assert_not_called()
+        self.assertEqual(self.state()["release"], 264)
+        self.assertTrue((self.dir / "MBS-Xojo-Plugins-docs264.zip").exists())
+
+    def test_sync_replaces_an_unusable_newer_local_archive(self):
+        make_archive(self.dir, 263)
+        (self.dir / "MBS-Xojo-Plugins-docs264.zip").write_bytes(b"")
+        code, out, download = self.sync()
+        self.assertEqual(code, 0)
+        self.assertIn("not a usable documentation archive; replacing it", out)
+        download.assert_not_called()
+        self.assertEqual(self.state()["release"], 263)
+        self.assertFalse((self.dir / "MBS-Xojo-Plugins-docs264.zip").exists())
+
+    def test_sync_pinned_release_on_disk_is_not_downloaded_again(self):
+        make_archive(self.dir, 262)
+        make_archive(self.dir, 263)
+        code, out, download = self.sync(release=262)
+        self.assertEqual(code, 0)
+        download.assert_not_called()
+        self.assertEqual(self.state()["release"], 262)
+        self.assertFalse((self.dir / "MBS-Xojo-Plugins-docs263.zip").exists())
+
+    def test_download_leaves_no_part_file(self):
+        class Response:
+            status_code = 200
+            headers = {"Content-Length": "4"}
+
+            def iter_content(self, chunk_size=0):
+                yield b"ab"
+                raise mbsdocs.RequestError("reset")
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        session = mock.Mock()
+        session.get.return_value = Response()
+        target = self.dir / "MBS-Xojo-Plugins-docs263.zip"
+        with mock.patch.object(mbsdocs, "DOWNLOAD_RETRIES", 0), contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(mbsdocs.RequestError):
+                mbsdocs.download_archive(session, "u", target, 1.0)
+        self.assertFalse(list(self.dir.glob("*.part")))
+
+        class DiskFull(Response):
+            def iter_content(self, chunk_size=0):
+                raise OSError(28, "No space left on device")
+
+        session.get.return_value = DiskFull()
+        with mock.patch.object(mbsdocs, "DOWNLOAD_RETRIES", 0), contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(OSError):
+                mbsdocs.download_archive(session, "u", target, 1.0)
+        self.assertFalse(list(self.dir.glob("*.part")))
+
+    def test_sync_reports_a_disk_error(self):
+        args = argparse.Namespace(dest=self.dir, force=False, release=None, timeout=1.0)
+        out = io.StringIO()
+        with mock.patch.object(mbsdocs, "fetch_listing", return_value=LISTING):
+            with mock.patch.object(mbsdocs, "download_archive", side_effect=OSError(28, "No space left on device")):
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                    code = mbsdocs.run_sync(args)
+        self.assertEqual(code, 1)
+        self.assertIn("Could not write", out.getvalue())
+
 
 class BuildTests(unittest.TestCase):
     def setUp(self):
@@ -360,7 +481,7 @@ class BuildTests(unittest.TestCase):
         self.assertEqual(rows["AbortMBS"]["kind"], "global")
         self.assertEqual(rows["AbortMBS"]["path"], "globals/abortmbs.md#a1")
         self.assertEqual(rows["AbortMBS"]["platforms"], "MWLI")
-        self.assertIn("Addressbook\t1\t1\ttopics/addressbook.md", self.read("topics.tsv"))
+        self.assertIn("Addressbook\t2\t1\ttopics/addressbook.md", self.read("topics.tsv"))
         self.assertIn("MBS MacCocoa Plugin\tMI\t1\tplugins/mbsmaccocoaplugin.md", self.read("plugins.tsv"))
         self.assertIn("API client not supported?\tFAQ\tfaq/apiclientnotsupported.md", self.read("faq.tsv"))
         self.assertIn("/MacCocoa/Addressbook/GroupsForAccounts Test\tMBS MacCocoa Plugin\tTue, 13th Oct 2025\texamples/", self.read("examples.tsv"))
@@ -410,6 +531,49 @@ class BuildTests(unittest.TestCase):
         self.assertFalse(stale.exists())
         self.assertTrue(keep.exists())
         self.assertIn("1 stale files pruned", out)
+
+    def test_prune_stays_inside_the_build_folders(self):
+        self.build()
+        mine = self.dest / "notes" / "mine.md"
+        mine.parent.mkdir()
+        mine.write_text("mine", encoding="utf-8")
+        top = self.dest / "mine.md"
+        top.write_text("mine", encoding="utf-8")
+        code, out = self.build(force=True)
+        self.assertTrue(mine.exists())
+        self.assertTrue(top.exists())
+        self.assertNotIn("pruned", out)
+
+    def test_class_named_member_stays_a_class(self):
+        self.build()
+        page = self.read("classes/nsundomanagermbs.md")
+        self.assertTrue(page.startswith("---\nname: NSUndoManagerMBS\nkind: class\n"), page[:80])
+        self.assertIn("[undoMenuItemTitle](nsundomanagermbs.members.md#cocoatext-nsundomanagermbs-property-u1)", page)
+        self.assertFalse((self.dest / "globals" / "class-nsundomanagermbs.md").exists())
+        self.assertNotIn("../globals/class-", self.read("classes/abaccountmbs.md"))
+
+    def test_constant_rows_cite_the_page_they_came_from(self):
+        self.build()
+        members = self.read("members.tsv").splitlines()
+        header = members[0].split("\t")
+        rows = {r.split("\t")[0]: dict(zip(header, r.split("\t"))) for r in members[1:]}
+        self.assertEqual(rows["ABAccountMBS.kABArrayProperty"]["source"], "class-abaccountmbs-const.html")
+        self.assertEqual(rows["NSUndoManagerMBS.kUndoLimit"]["source"], "class-nsundomanagermbs.html")
+
+    def test_empty_global_page_gets_no_file_and_no_links(self):
+        pages = dict(PAGES)
+        pages["global-emptymbs.html"] = HEAD + "<p>Nothing documented here.</p>" + FOOT
+        pages["global-abortmbs.html"] = GLOBAL_PAGE.replace(
+            "The abort function", 'See <a href="global-emptymbs.html">EmptyMBS</a>. The abort function'
+        )
+        for path in self.assets.glob("*.zip"):
+            path.unlink()
+        make_archive(self.assets, pages=pages)
+        code, out = self.build()
+        self.assertEqual(code, 0, out)
+        self.assertIn("1 global or FAQ pages have no item block", out)
+        self.assertFalse((self.dest / "globals" / "emptymbs.md").exists())
+        self.assertIn("See EmptyMBS.", self.read("globals/abortmbs.md"))
 
     def test_missing_archive(self):
         for path in self.assets.glob("*.zip"):
