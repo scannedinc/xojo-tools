@@ -125,7 +125,7 @@ An example project that uses a class: the class page ends with "Some examples us
 
 ## Reading a page
 
-The `path` column points at the file. Every page starts with YAML frontmatter that names the item and its kind, topic, plugin, version added (`since`), platforms, targets, flags, deprecation replacement, superclass, member count, source page, and public URL, so a page read on its own carries its facts. Each class has two files:
+The `path` column points at the file, relative to `references/documentation/`: prefix it with that folder. Every page starts with YAML frontmatter that names the item and its kind, topic, plugin, version added (`since`), platforms, targets, flags, deprecation replacement, superclass, member count, source page, and public URL, so a page read on its own carries its facts. Each class has two files:
 
 - `<class>.md` — the description, example code, and a table per member kind with one-line summaries. Read this file to learn what a class offers.
 - `<class>.members.md` — the full description of each member: its signature, a labeled line with its topic, plugin, version added, platforms, targets, and flags, then the deprecation notice, description, example, and cross-references. Read this file for one specific member. This file is much larger.

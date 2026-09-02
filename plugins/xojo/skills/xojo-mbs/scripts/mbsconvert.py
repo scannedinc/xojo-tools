@@ -17,6 +17,7 @@ build orchestration (which pages to read, where to write) is in mbsdocs.py.
 
 from __future__ import annotations
 
+import posixpath
 import re
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
@@ -70,6 +71,12 @@ CLOSES_P = frozenset(
 CONTAINERS = frozenset(
     {"body", "div", "li", "td", "th", "fieldset", "ul", "ol", "table", "tr", "pre"}
 )
+# Where an implicit or explicit close of each tag stops, built once.
+STOPS = {tag: CONTAINERS - {tag} for tag in ("p", "li", "td", "th", "tr", "a", "b", "i", "span", "font")}
+LIST_STOPS = frozenset({"ul", "ol", "body"})
+ROW_STOPS = frozenset({"table", "body"})
+CELL_STOPS = frozenset({"tr", "table", "body"})
+NO_STOPS = frozenset()
 COMMENT = "#comment"
 
 
@@ -148,14 +155,13 @@ class TreeBuilder(HTMLParser):
         for key, value in attrs:
             attrs_dict[key.lower()] = value if value is not None else ""
         if tag in CLOSES_P:
-            self._pop_to("p", CONTAINERS - {"p"})
+            self._pop_to("p", STOPS["p"])
         if tag == "li":
-            self._pop_to("li", frozenset({"ul", "ol", "body"}))
+            self._pop_to("li", LIST_STOPS)
         elif tag == "tr":
-            self._pop_to("tr", frozenset({"table", "body"}))
+            self._pop_to("tr", ROW_STOPS)
         elif tag in ("td", "th"):
-            self._pop_to("td", frozenset({"tr", "table", "body"})) or \
-                self._pop_to("th", frozenset({"tr", "table", "body"}))
+            self._pop_to("td", CELL_STOPS) or self._pop_to("th", CELL_STOPS)
         node = Node(tag, attrs_dict)
         self.stack[-1].children.append(node)
         if tag not in VOID:
@@ -169,10 +175,10 @@ class TreeBuilder(HTMLParser):
     def handle_endtag(self, tag):
         if tag in VOID:
             return
-        if tag in ("p", "li", "td", "th", "tr", "a", "b", "i", "span", "font"):
-            self._pop_to(tag, CONTAINERS - {tag})
+        if tag in STOPS:
+            self._pop_to(tag, STOPS[tag])
         else:
-            self._pop_to(tag, frozenset())
+            self._pop_to(tag, NO_STOPS)
 
     def handle_data(self, data):
         if data:
@@ -229,8 +235,14 @@ def frontmatter(fields: Iterable[tuple[str, object]]) -> list[str]:
     lines += ["---", ""]
     return lines
 BADGE_STYLE = "8b0000"
+BADGE_WORDS = ("deprecated", "private")
 DEPRECATION_STYLE = "#fee"
-REPLACEMENT = re.compile(r"\b(?:use|try)\s+(.+?)\s+(?:class\s+|module\s+|function\s+|method\s+|property\s+|event\s+)?instead\b", re.I | re.S)
+# "use X class instead" names X; "use the non ANSI function instead" is a
+# phrase, so the kind word is dropped only after a lone identifier.
+REPLACEMENT = re.compile(
+    r"\b(?:use|try)\s+(?:([A-Za-z_][\w.]*)\s+(?:class|module|function|method|property|event)|(.+?))\s+instead\b",
+    re.I | re.S,
+)
 DEPRECATION_LEAD = re.compile(r"^\s*This item is deprecated and should no longer be used\.?\s*", re.I)
 NAME = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)")
 # Text that ends this way is mid-sentence, whatever follows the period.
@@ -256,13 +268,21 @@ def page_content(root: Node) -> list:
     return kids[start:end]
 
 
+def is_badge(node) -> bool:
+    """A colored <b> beside a title: Deprecated, Private, or New in 26.3."""
+    if not isinstance(node, Node) or node.tag != "b":
+        return False
+    word = squash(text_of(node)).lower()
+    return word in BADGE_WORDS or word.startswith("new in ") or "color" in node.attrs.get("style", "").lower()
+
+
 def badges(node: Node) -> list[str]:
-    """The red badges (Deprecated, Private) inside a title element."""
+    """The flag badges (Deprecated, Private) inside a title element."""
     found = []
     for b in node.find_all("b"):
-        if BADGE_STYLE in b.attrs.get("style", "").lower():
-            word = squash(text_of(b)).lower()
-            if word and word not in found:
+        word = squash(text_of(b)).lower()
+        if word in BADGE_WORDS or (word and BADGE_STYLE in b.attrs.get("style", "").lower()):
+            if word not in found:
                 found.append(word)
     return found
 
@@ -272,7 +292,13 @@ def is_header_table(node) -> bool:
 
 
 def is_deprecation_div(node) -> bool:
-    return isinstance(node, Node) and node.tag == "div" and DEPRECATION_STYLE in node.attrs.get("style", "").lower()
+    if not isinstance(node, Node) or node.tag != "div":
+        return False
+    if DEPRECATION_STYLE in node.attrs.get("style", "").lower():
+        return True
+    # The notice sentence is the div's own text, so only direct strings count.
+    own_text = "".join(c for c in node.children if isinstance(c, str))
+    return bool(DEPRECATION_LEAD.match(own_text))
 
 
 @dataclass
@@ -285,6 +311,7 @@ class Header:
     since: str = ""
     platforms: str = ""
     targets: str = ""
+    labels: tuple[str, ...] = ()   # the column labels as the page had them
 
 
 def parse_header(table: Node) -> Header:
@@ -295,6 +322,7 @@ def parse_header(table: Node) -> Header:
     labels = [squash(text_of(c)) for c in rows[0].elements() if c.tag in ("td", "th")]
     cells = [c for c in rows[1].elements() if c.tag in ("td", "th")]
     values = dict(zip(labels, cells))
+    header.labels = tuple(labels)
 
     def plain(label: str) -> str:
         return squash(text_of(values[label])) if label in values else ""
@@ -421,7 +449,7 @@ def parse_deprecation(div: Node) -> tuple[str, list]:
     text = squash(text_of(div))
     rest = DEPRECATION_LEAD.sub("", text)
     match = REPLACEMENT.search(rest)
-    replacement = match.group(1).strip() if match else rest.strip()
+    replacement = (match.group(1) or match.group(2)).strip() if match else rest.strip()
     # Keep the nodes so a linked replacement renders as a link.
     nodes = list(div.children)
     return replacement, nodes
@@ -435,8 +463,6 @@ FAMILIES = ("class", "control", "module", "interface")
 MEMBER_KINDS = ("shared property", "shared method", "property", "method", "event", "delegate", "const")
 TITLE_SUFFIX = re.compile(r"\s+(class|control|interface|module)\s*$", re.I)
 MODULE_TITLE = re.compile(r"^\s*The module\s+(.+?)\s*$", re.I)
-LEAD_PARAGRAPHS = ("super class:", "see also", "this class has no sub classes", "the items on this page")
-INTERFACE_COUNT = re.compile(r"^\s*\d+\s+interfaces?\.\s*$", re.I)
 
 
 @dataclass
@@ -557,11 +583,10 @@ def parse_class_page(source: str, root: Node) -> ClassPage:
             continue
         tag = node.tag
         if tag == "h3" and not page.name:
-            title = text_of(node)
             for flag in badges(node):
                 if flag not in page.flags:
                     page.flags.append(flag)
-            plain = squash(re.sub(r"\s+(Deprecated|Private)\s*$", "", squash(title), flags=re.I))
+            plain = squash(text_of([c for c in node.children if not is_badge(c)]))
             match = MODULE_TITLE.match(plain)
             page.name = match.group(1) if match else TITLE_SUFFIX.sub("", plain).strip()
             continue
@@ -577,7 +602,8 @@ def parse_class_page(source: str, root: Node) -> ClassPage:
             continue
         if tag == "div" and not page.item.header.type and node.find("table", **{"class": "FunctionHeaderTable"}):
             page.item = parse_block(node, source)
-            if not page.item.header.plugin:
+            # A Xojo class MBS extends has no Plugin column at all.
+            if "Plugin" not in page.item.header.labels:
                 page.extension = True
             for flag in page.item.flags:
                 if flag not in page.flags:
@@ -615,7 +641,7 @@ def parse_class_page(source: str, root: Node) -> ClassPage:
 # --------------------------------------------------------------------------
 
 BACK_TO = re.compile(rb'Back to <A href="([^"]+)\.s?html"', re.I)
-TITLE_OWNER = re.compile(rb'class=ItemTitle><b><a href="((?:class|control|module|interface)-[^"#]+)\.s?html"', re.I)
+TITLE_OWNER = re.compile(rb'class="?ItemTitle"?><b><a href="((?:class|control|module|interface)-[^"#]+)\.s?html"', re.I)
 
 
 def owner_of(data: bytes) -> str:
@@ -715,7 +741,6 @@ def parse_plugin_page(source: str, root: Node) -> PluginPage:
 @dataclass
 class PartPage:
     source: str
-    plugin: str = ""
     name: str = ""
     console_safe: bool | None = None
     entry_points: str = ""
@@ -729,10 +754,7 @@ def parse_part_page(source: str, root: Node) -> PartPage:
             continue
         if node.tag == "h3" and not page.name:
             match = PART_TITLE.match(squash(text_of(node)))
-            if match:
-                page.plugin, page.name = match.group(1).strip(), match.group(2).strip()
-            else:
-                page.name = squash(text_of(node))
+            page.name = match.group(2).strip() if match else squash(text_of(node))
         elif node.tag == "p" and page.console_safe is None:
             match = PART_SAFETY.match(squash(text_of(node)))
             if match:
@@ -882,7 +904,9 @@ class Resolver:
         elif out is None and page in self.parts:
             out = self.pages.get(self.parts[page])
             fragment = page
-        elif out is not None and anchor:
+        elif out is not None and anchor and out.startswith("globals/"):
+            # Only global pages keep the source anchors as ids; a class page
+            # has none, so class-x.html#c1 lands on the page itself.
             fragment = anchor
         if out is None:
             key = page.split("-", 1)[0]
@@ -898,14 +922,7 @@ def member_anchor(page: str, anchor: str) -> str:
 
 def relative(path: str, from_dir: str) -> str:
     """`path` relative to `from_dir`, both relative to the documentation root."""
-    if not from_dir:
-        return path
-    parts = path.split("/")
-    base = from_dir.split("/")
-    while parts and base and parts[0] == base[0]:
-        parts.pop(0)
-        base.pop(0)
-    return "/".join([".."] * len(base) + parts)
+    return posixpath.relpath(path, from_dir) if from_dir else path
 
 
 def escape_cell(text: str) -> str:
@@ -943,7 +960,7 @@ class Renderer:
                 else:
                     out.append(text)
             elif tag in ("b", "strong") and not plain:
-                if BADGE_STYLE in node.attrs.get("style", "").lower():
+                if is_badge(node):
                     continue  # badges are recorded as flags
                 text = squash(self.inline(node.children, from_dir))
                 out.append(f"**{text}**" if text else "")
@@ -957,10 +974,8 @@ class Renderer:
                 self._count("img")
                 alt = node.attrs.get("alt", "")
                 out.append(alt)
-            elif tag in ("ul", "ol", "table", "div", "p", "fieldset", "pre", "h3", "h4"):
-                # Block markup inside an inline context: flatten to text.
-                out.append(self.inline(node.children, from_dir, plain))
             else:
+                # Anything else, block markup included, flattens to its text.
                 out.append(self.inline(node.children, from_dir, plain))
         return "".join(out)
 

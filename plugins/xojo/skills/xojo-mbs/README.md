@@ -32,7 +32,7 @@ The scripts use only the Python standard library and run on Python 3.9 or later.
 | Flag | Meaning |
 | --- | --- |
 | `PATH` (positional) | Where to download. Default: `assets/monkeybreadsoftware.de/` |
-| `--force` | Download the archive even when it is already on disk |
+| `--force` | Download the listing's newest archive even when it is already on disk. Any other archive in the folder is removed afterwards, a newer one you placed by hand included; use `--release` to pin one |
 | `--release NNN` | Download a specific release by archive number, for example `263` for version 26.3 |
 | `--timeout SECONDS` | Per-request timeout |
 

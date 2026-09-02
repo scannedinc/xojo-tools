@@ -131,10 +131,11 @@ Last modified Tue, 13th Oct 2025.<BR>
 
 UNSAFE_PAGE = HEAD + '<H3>The classes, console unsafe:</H3><ul><li class="M"><a href="class-abaccountmbs.html">class ABAccountMBS</A></li></ul>' + FOOT
 
-# A class page whose member names contain "ItemTitle", with an inline
-# constant table and no -const page.
+# A class page whose member names contain "ItemTitle", titled with a blue
+# "New in" badge, with an inline constant table and no -const page. One
+# constant, kUndoLimit, also has a block on a -const page and a -constgroup page.
 UNDO_CLASS_PAGE = HEAD + """
-<H3>NSUndoManagerMBS class</H3>
+<H3>NSUndoManagerMBS class &nbsp; <b style="color: #00008B"> New in 26.3 </b></H3>
 <div class="M">
 """ + HEADER_TABLE.format(type="class") + """
 The undo manager.<BR>
@@ -146,7 +147,27 @@ The undo manager.<BR>
 <table cellpadding=2 cellspacing=2>
 <tr><th>Constant</th><th>Value</th><th>Description</th></tr>
 <tr class="M"><td valign=top>kUndoLimit</td><td valign=top align=Right> 3</td><td valign=top>The limit.<BR></td></tr>
+<tr class="M"><td valign=top>kRedoLimit</td><td valign=top align=Right> 4</td><td valign=top>The other limit.<BR></td></tr>
 </table>
+""" + FOOT
+
+UNDO_CONST_PAGE = HEAD + """
+<p>Back to <A href="class-nsundomanagermbs.html">NSUndoManagerMBS</a> class.  </p>
+<div class="M">
+<p class=ItemTitle><b><a href="class-nsundomanagermbs.html">NSUndoManagerMBS</a>.<A name="k1">kUndoLimit = 3</A></b></p>
+""" + HEADER_TABLE.format(type="const") + """
+The limit, described.<BR>
+</div>
+""" + FOOT
+
+UNDO_CONSTGROUP_PAGE = HEAD + """
+<p>Back to <A href="class-nsundomanagermbs.html">NSUndoManagerMBS</a> class.  </p>
+<H3>Limits</H3>
+<div class="M">
+<p class=ItemTitle><b><a href="class-nsundomanagermbs.html">NSUndoManagerMBS</a>.<A name="k9">kUndoLimit = 3</A></b></p>
+""" + HEADER_TABLE.format(type="const") + """
+The limit, grouped.<BR>
+</div>
 """ + FOOT
 
 UNDO_PROPERTY_PAGE = HEAD + """
@@ -185,6 +206,8 @@ PAGES = {
     "classes-unsafe.html": UNSAFE_PAGE,
     "class-nsundomanagermbs.html": UNDO_CLASS_PAGE,
     "cocoatext-nsundomanagermbs-property.html": UNDO_PROPERTY_PAGE,
+    "cocoatext-nsundomanagermbs-const.html": UNDO_CONST_PAGE,
+    "cocoatext-nsundomanagermbs-constgroup.html": UNDO_CONSTGROUP_PAGE,
     "index.html": HEAD + FOOT,
     "redirect-Window.html": "<html><body>redirect</body></html>",
 }
@@ -251,13 +274,34 @@ class ClassifyTests(unittest.TestCase):
             self.assertEqual(mbsdocs.classify(base), expected, base)
 
 
+def allow_small_archives(test: unittest.TestCase) -> None:
+    """The synthetic archive has a handful of pages, not thousands."""
+    patcher = mock.patch.object(mbsdocs, "MIN_PAGES", 1)
+    patcher.start()
+    test.addCleanup(patcher.stop)
+
+
 class ArchiveTests(unittest.TestCase):
     def setUp(self):
         self.dir = pathlib.Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.dir)
+        allow_small_archives(self)
 
     def test_usable_archive(self):
         self.assertTrue(mbsdocs.archive_is_usable(make_archive(self.dir)))
+
+    def test_truncated_archive_is_refused(self):
+        path = make_archive(self.dir)
+        with mock.patch.object(mbsdocs, "MIN_PAGES", 1000):
+            self.assertIn("pages inside", mbsdocs.archive_problem(path))
+
+    def test_unsafe_entry_name_is_refused(self):
+        path = make_archive(self.dir)
+        with zipfile.ZipFile(path, "a") as zf:
+            zf.writestr("MBS-Xojo-Plugins-docs263/" + mbsdocs.HTML_FOLDER + "..\\..\\x-y.html", "<p>x</p>")
+        self.assertIn("escape", mbsdocs.archive_problem(path))
+        with self.assertRaises(ValueError):
+            mbsdocs.Archive(path)
 
     def test_archive_without_documentation_folder(self):
         bad = self.dir / "MBS-Xojo-Plugins-docs263.zip"
@@ -362,20 +406,50 @@ class ArchiveTests(unittest.TestCase):
         session = mock.Mock()
         session.get.return_value = Response()
         target = self.dir / "MBS-Xojo-Plugins-docs263.zip"
-        with mock.patch.object(mbsdocs, "DOWNLOAD_RETRIES", 0), contextlib.redirect_stderr(io.StringIO()):
+        quiet = contextlib.ExitStack()
+        quiet.enter_context(contextlib.redirect_stdout(io.StringIO()))
+        quiet.enter_context(contextlib.redirect_stderr(io.StringIO()))
+        with quiet, mock.patch.object(mbsdocs, "DOWNLOAD_RETRIES", 0):
             with self.assertRaises(mbsdocs.RequestError):
                 mbsdocs.download_archive(session, "u", target, 1.0)
-        self.assertFalse(list(self.dir.glob("*.part")))
+            self.assertFalse(list(self.dir.glob("*.part")))
 
-        class DiskFull(Response):
-            def iter_content(self, chunk_size=0):
-                raise OSError(28, "No space left on device")
+            class DiskFull(Response):
+                def iter_content(self, chunk_size=0):
+                    raise OSError(28, "No space left on device")
 
-        session.get.return_value = DiskFull()
-        with mock.patch.object(mbsdocs, "DOWNLOAD_RETRIES", 0), contextlib.redirect_stderr(io.StringIO()):
+            session.get.return_value = DiskFull()
             with self.assertRaises(OSError):
                 mbsdocs.download_archive(session, "u", target, 1.0)
-        self.assertFalse(list(self.dir.glob("*.part")))
+            self.assertFalse(list(self.dir.glob("*.part")))
+
+    def test_missing_archive_is_not_retried(self):
+        class NotFound:
+            status_code = 404
+            headers = {}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        session = mock.Mock()
+        session.get.return_value = NotFound()
+        with mock.patch.object(mbsdocs.time, "sleep") as sleep, contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(mbsdocs.RequestError) as caught:
+                mbsdocs.download_archive(session, "u", self.dir / "x.zip", 1.0)
+        self.assertIn("404", str(caught.exception))
+        self.assertEqual(session.get.call_count, 1)
+        sleep.assert_not_called()
+
+    def test_main_reports_a_disk_error(self):
+        err = io.StringIO()
+        with mock.patch.object(mbsdocs, "run_build", side_effect=PermissionError(13, "Permission denied", "/refs")):
+            with contextlib.redirect_stderr(err):
+                code = mbsdocs.main(["build"])
+        self.assertEqual(code, 1)
+        self.assertIn("Could not read or write /refs (Permission denied)", err.getvalue())
 
     def test_sync_reports_a_disk_error(self):
         args = argparse.Namespace(dest=self.dir, force=False, release=None, timeout=1.0)
@@ -396,6 +470,7 @@ class BuildTests(unittest.TestCase):
         self.assets.mkdir()
         self.dest = self.dir / "refs"
         make_archive(self.assets)
+        allow_small_archives(self)
 
     def build(self, **overrides):
         args = argparse.Namespace(source=self.assets, dest=self.dest, force=False, no_examples=False)
@@ -548,6 +623,7 @@ class BuildTests(unittest.TestCase):
         self.build()
         page = self.read("classes/nsundomanagermbs.md")
         self.assertTrue(page.startswith("---\nname: NSUndoManagerMBS\nkind: class\n"), page[:80])
+        self.assertIn("\n# NSUndoManagerMBS class\n", page)
         self.assertIn("[undoMenuItemTitle](nsundomanagermbs.members.md#cocoatext-nsundomanagermbs-property-u1)", page)
         self.assertFalse((self.dest / "globals" / "class-nsundomanagermbs.md").exists())
         self.assertNotIn("../globals/class-", self.read("classes/abaccountmbs.md"))
@@ -558,7 +634,43 @@ class BuildTests(unittest.TestCase):
         header = members[0].split("\t")
         rows = {r.split("\t")[0]: dict(zip(header, r.split("\t"))) for r in members[1:]}
         self.assertEqual(rows["ABAccountMBS.kABArrayProperty"]["source"], "class-abaccountmbs-const.html")
-        self.assertEqual(rows["NSUndoManagerMBS.kUndoLimit"]["source"], "class-nsundomanagermbs.html")
+        self.assertEqual(rows["NSUndoManagerMBS.kRedoLimit"]["source"], "class-nsundomanagermbs.html")
+        self.assertEqual(rows["NSUndoManagerMBS.kUndoLimit"]["source"], "cocoatext-nsundomanagermbs-const.html#k1")
+
+    def test_constant_appears_once_and_its_other_anchors_point_at_it(self):
+        self.build()
+        names = [r.split("\t")[0] for r in self.read("members.tsv").splitlines()]
+        self.assertEqual(names.count("NSUndoManagerMBS.kUndoLimit"), 1)
+        page = self.read("classes/nsundomanagermbs.md")
+        self.assertEqual(page.count("[kUndoLimit]"), 1)
+        self.assertIn("\nmembers: 3\n", page)
+        members = self.read("classes/nsundomanagermbs.members.md")
+        self.assertIn('<a id="cocoatext-nsundomanagermbs-const-k1"></a>\n<a id="cocoatext-nsundomanagermbs-constgroup-k9"></a>', members)
+        self.assertNotIn('const-kundolimit', members)
+        self.assertEqual(members.count("### NSUndoManagerMBS.kUndoLimit"), 1)
+
+    def test_archive_with_no_class_pages_is_refused(self):
+        for path in self.assets.glob("*.zip"):
+            path.unlink()
+        make_archive(self.assets, pages={"global-abortmbs.html": GLOBAL_PAGE, "index.html": HEAD + FOOT})
+        code, out = self.build()
+        self.assertEqual(code, 1)
+        self.assertIn("yielded no class pages", out)
+        self.assertFalse((self.dest / mbsdocs.BUILD_STATE_NAME).exists())
+
+    def test_template_drift_is_reported(self):
+        # Neither the badge word, the notice sentence, nor the pink style survives.
+        pages = {
+            name: html.replace("Deprecated", "Old").replace("This item is deprecated", "This item is old").replace("#FEE", "#EEE")
+            for name, html in PAGES.items()
+        }
+        for path in self.assets.glob("*.zip"):
+            path.unlink()
+        make_archive(self.assets, pages=pages, notes=None)
+        code, out = self.build()
+        self.assertEqual(code, 0, out)
+        self.assertIn("no deprecated item was found", out)
+        self.assertIn("has no Release Notes.html", out)
 
     def test_empty_global_page_gets_no_file_and_no_links(self):
         pages = dict(PAGES)

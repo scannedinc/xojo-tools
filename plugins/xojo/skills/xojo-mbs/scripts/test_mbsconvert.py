@@ -301,6 +301,33 @@ class ClassPageTests(unittest.TestCase):
         page = mc.parse_class_page("class-folderitem", mc.parse_html(html))
         self.assertTrue(page.extension)
         self.assertEqual(page.item.header.topic, "Files")
+        self.assertEqual(page.item.header.labels, ("Type", "Topic"))
+
+    def test_empty_plugin_cell_is_not_an_extension(self):
+        html = HEAD + (
+            '<H3>FooMBS class &nbsp; <b style="color: #00008B"> New in 26.3 </b></H3><div class="WLM"><table class=FunctionHeaderTable>'
+            "<tr><td>Type</td><td>Plugin</td></tr><tr><td>class</td><td></td></tr>"
+            "</table>A class.<BR></div>"
+        ) + FOOT
+        page = mc.parse_class_page("class-foombs", mc.parse_html(html))
+        self.assertFalse(page.extension)
+        self.assertEqual(page.name, "FooMBS")
+        self.assertEqual(page.flags, [])
+
+    def test_badges_and_notice_by_content(self):
+        p = mc.parse_html("<p><b>Deprecated</b> <b>New in 26.2</b> <b>Other</b></p>").find("p")
+        self.assertEqual(mc.badges(p), ["deprecated"])
+        self.assertEqual([mc.is_badge(b) for b in p.elements("b")], [True, True, False])
+        div = mc.parse_html("<div>This item is deprecated and should no longer be used. Use FooMBS class instead.</div>").find("div")
+        self.assertTrue(mc.is_deprecation_div(div))
+        self.assertEqual(mc.parse_deprecation(div)[0], "FooMBS")
+        div = mc.parse_html("<div>This item is deprecated and should no longer be used. You can use the non ANSI function instead.</div>").find("div")
+        self.assertEqual(mc.parse_deprecation(div)[0], "the non ANSI function")
+        self.assertFalse(mc.is_deprecation_div(mc.parse_html("<div>Plain prose.</div>").find("div")))
+
+    def test_owner_of_accepts_a_quoted_title_class(self):
+        data = b'<p class="ItemTitle"><b><a href="class-foombs.html">FooMBS</a>.<A name="a1">Bar</A></b></p>'
+        self.assertEqual(mc.owner_of(data), "class-foombs")
 
 
 class ConstTableTests(unittest.TestCase):
@@ -328,6 +355,8 @@ class ResolverTests(unittest.TestCase):
         self.assertEqual(self.resolver.target("class-abaccountmbs.html", "classes"), "abaccountmbs.md")
         self.assertEqual(self.resolver.target("topic-addressbook.html", "classes"), "../topics/addressbook.md")
         self.assertEqual(self.resolver.target("global-abortmbs.html#a1", ""), "globals/abortmbs.md#a1")
+        # A class page has no anchors of its own, so the fragment is dropped.
+        self.assertEqual(self.resolver.target("class-abaccountmbs.html#c1", "classes"), "abaccountmbs.md")
 
     def test_member_link_lands_on_qualified_anchor(self):
         self.assertEqual(

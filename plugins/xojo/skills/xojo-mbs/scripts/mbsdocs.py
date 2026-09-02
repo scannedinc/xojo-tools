@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import posixpath
 import re
 import sys
 import time
@@ -27,7 +28,7 @@ from pathlib import Path
 
 from helptext import HelpConfig, HelpfulParser, SECONDS_MAX
 from httpclient import RequestError, Session
-from progress import Progress, megabytes
+from progress import COLOR_ENV, Progress, megabytes
 from mbsconvert import (
     ClassPage,
     ConstRow,
@@ -74,18 +75,22 @@ DEFAULT_REFERENCES = SKILL_DIR / "references" / "documentation"
 SYNC_STATE_NAME = "sync-state.json"
 BUILD_STATE_NAME = "build-state.json"
 # Bump when the conversion changes, so an existing build is redone.
-CONVERTER_VERSION = 3
+CONVERTER_VERSION = 4
 USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0 Safari/605.1.15"
 )
 DOWNLOAD_RETRIES = 3
 HTML_FOLDER = "HTML files/files/"
 RELEASE_NOTES = "Release Notes.html"
+# A real release holds over twelve thousand pages; fewer means a truncated zip.
+MIN_PAGES = 1000
+# Names that look like member pages: <topic>-<class>-<kind>[-<part>].
+MEMBER_PAGE = re.compile(r"^[^-]+-[^-]+-(?:property|method|event|delegate|const|constgroup|shared\w*)(?:-\w+)?$")
 # The folders build writes under dest; prune_stale never looks outside them.
 OUTPUT_DIRS = (*FAMILY_DIR.values(), "globals", "faq", "examples", "topics", "plugins")
 
 DOCS_PROG = "python3 scripts/mbsdocs.py"
-DOCS_COLOR_ENV = "XOJO_DOCS_COLOR"
+DOCS_COLOR_ENV = COLOR_ENV
 
 DOCS_COMMAND_BLURBS = {
     "sync": "Download the newest documentation archive into assets/",
@@ -174,16 +179,31 @@ def newest_local(root: Path) -> tuple[int, Path] | None:
     return archives[-1] if archives else None
 
 
-def archive_is_usable(path: Path) -> bool:
-    """A complete zip that holds the HTML documentation folder."""
+def unsafe_name(name: str) -> bool:
+    """A zip entry whose name could escape the output folder when written."""
+    return name.startswith("/") or "\\" in name or ".." in name.split("/")
+
+
+def archive_problem(path: Path) -> str:
+    """Why the zip is not a usable documentation archive, or '' when it is."""
     try:
         with zipfile.ZipFile(path) as zf:
             names = zf.namelist()
+            if any(unsafe_name(name) for name in names):
+                return "an entry name would escape the output folder"
+            pages = sum(1 for name in names if HTML_FOLDER in name and name.lower().endswith(".html"))
             if not any(name.endswith(HTML_FOLDER + "index.html") for name in names):
-                return False
-            return zf.testzip() is None
-    except (zipfile.BadZipFile, OSError):
-        return False
+                return f"no {HTML_FOLDER}index.html inside"
+            if pages < MIN_PAGES:
+                return f"only {pages} pages inside; a release has thousands"
+            return "" if zf.testzip() is None else "a damaged entry"
+    except (zipfile.BadZipFile, OSError) as exc:
+        return f"not a zip file ({exc})"
+
+
+def archive_is_usable(path: Path) -> bool:
+    """A complete zip that holds the HTML documentation folder."""
+    return not archive_problem(path)
 
 
 def read_json(path: Path) -> dict:
@@ -226,6 +246,9 @@ def download_archive(session: Session, url: str, target: Path, timeout: float) -
         for attempt in range(1, DOWNLOAD_RETRIES + 2):
             try:
                 with session.get(url, timeout=timeout) as response:
+                    if 400 <= response.status_code < 500:
+                        # The answer is final: the archive is not published.
+                        raise RequestError(f"HTTP {response.status_code}, {url} does not exist")
                     if response.status_code != 200:
                         raise RequestError(f"HTTP {response.status_code}")
                     total = int(response.headers.get("Content-Length") or 0)
@@ -241,6 +264,8 @@ def download_archive(session: Session, url: str, target: Path, timeout: float) -
                 return
             except RequestError as exc:
                 last = exc
+                if "does not exist" in str(exc):
+                    break
                 if attempt <= DOWNLOAD_RETRIES:
                     print(f"  download failed ({exc}); retrying", file=sys.stderr)
                     time.sleep(2.0 ** (attempt - 1))
@@ -298,9 +323,10 @@ def run_sync(args: argparse.Namespace) -> int:
             print(f"Could not write {target} ({exc}).", file=sys.stderr)
             return 1
         print(f"  downloaded {target.stat().st_size // (1024 * 1024)} MB")
-        if not archive_is_usable(target):
+        problem = archive_problem(target)
+        if problem:
             target.unlink(missing_ok=True)
-            print(f"{filename} is not a usable documentation archive; deleted.", file=sys.stderr)
+            print(f"{filename} is not a usable documentation archive ({problem}); deleted.", file=sys.stderr)
             return 1
     for _, other in local_archives(root):
         if other != target:
@@ -434,6 +460,8 @@ class Archive:
             name = info.filename
             if name.endswith("/"):
                 continue
+            if unsafe_name(name):
+                raise ValueError(f"unsafe path in archive: {name}")
             folder, _, base = name.rpartition("/")
             if folder.endswith(HTML_FOLDER.rstrip("/")) and base.lower().endswith(".html"):
                 self.pages[base[:-5].lower()] = info
@@ -478,9 +506,11 @@ class Build:
         self.blocks: dict[str, list[Item]] = {}          # global and FAQ pages
         self.expected: set[Path] = set()
         self.written = 0
-        self.member_count = 0
         self.missing_blocks = 0
         self.empty_pages = 0
+        self.orphan_members = 0     # member-named pages whose owner was not found
+        self.blank_plugins = 0      # pages with a Plugin column that read as empty
+        self.deprecated = 0
         # Everything a topic lists: (topic name) -> lists of rows.
         self.topic_classes: dict[str, list[tuple[str, str, str, str]]] = {}
         self.topic_globals: dict[str, list[tuple[str, str, str]]] = {}
@@ -528,6 +558,8 @@ class Build:
                         self.owners[base] = owner
                         self.member_pages.setdefault(owner, []).append(base)
                     else:
+                        if MEMBER_PAGE.match(base):
+                            self.orphan_members += 1
                         self.unowned.append(base)
                         self.pages[base] = f"globals/{base}.md"
                 if index % 50 == 0 or index == len(bases):
@@ -579,7 +611,7 @@ class Build:
 
     def convert_class(self, page: ClassPage) -> None:
         out = self.pages[page.source]
-        from_dir = out.rsplit("/", 1)[0]
+        from_dir = posixpath.dirname(out)
         members_out = out[: -len(".md")] + ".members.md"
         renderer = self.renderer
 
@@ -621,10 +653,25 @@ class Build:
             order = KIND_ORDER.index(kind) if kind in KIND_ORDER else len(KIND_ORDER)
             return (order, item.name.lower(), item.page, item.anchor)
 
-        ordered = sorted(items.items(), key=sort_key)
+        # A constant can appear as a block on a -const page, on a -constgroup
+        # page, and as a row of the constant table; the first block wins and
+        # the others' anchors point at it.
+        ordered = []
+        seen_consts: dict[str, list[str]] = {}
+        for key, item in sorted(items.items(), key=sort_key):
+            if normalize_kind(item.kind)[0] == "constant":
+                name = item.name.lower()
+                if name in seen_consts:
+                    seen_consts[name].append(member_anchor(*key))
+                    continue
+                seen_consts[name] = []
+            ordered.append((key, item))
+        for name in list(consts):
+            if name in seen_consts:
+                del consts[name]
         rows_by_kind: dict[str, list[str]] = {}
         member_lines: list[str] = []
-        title = f"{page.name} {page.family}" if page.family != "class" or not page.extension else f"{page.name} class"
+        title = f"{page.name} {page.family}"
         member_lines += [f"# {page.name} members", "", f"[← back to {page.name}]({relative(out, from_dir)})", ""]
         current_kind = None
         current_group = None
@@ -636,6 +683,8 @@ class Build:
                 flags.append("read-only")
             if page.extension and "extension" not in flags:
                 flags.append("extension")
+            if "deprecated" in flags:
+                self.deprecated += 1
             if kind != current_kind:
                 member_lines += ["", f"## {KIND_HEADINGS.get(kind, kind.capitalize() + 's')}", ""]
                 if kind == "constant":
@@ -647,11 +696,12 @@ class Build:
                 current_group = item.group
             anchor_id = member_anchor(member_page, anchor)
             qualified = f"{page.name}.{item.name}"
-            signature = squash(renderer.inline(item.title_nodes, from_dir, plain=True))
-            signature = signature[len(item.name):].strip() if signature.startswith(item.name) else signature
+            signature = strip_name(squash(renderer.inline(item.title_nodes, from_dir, plain=True)), item.name)
             linked = strip_name(squash(renderer.inline(item.title_nodes, from_dir)), item.name)
+            aliases = seen_consts.get(item.name.lower(), []) if kind == "constant" else []
             member_lines += [
                 f'<a id="{anchor_id}"></a>',
+                *(f'<a id="{alias}"></a>' for alias in aliases),
                 "",
                 f"### {qualified}",
                 "",
@@ -701,7 +751,6 @@ class Build:
                 )
 
         count = sum(len(v) for v in rows_by_kind.values())
-        self.member_count += count
 
         # The class page itself.
         flags = list(page.flags)
@@ -709,7 +758,11 @@ class Build:
             flags.append("extension")
         if page.source in self.console_unsafe:
             flags.append("console-unsafe")
+        if "deprecated" in flags:
+            self.deprecated += 1
         header = page.item.header
+        if "Plugin" in header.labels and not header.plugin:
+            self.blank_plugins += 1
         lines = frontmatter([
             ("name", page.name), ("kind", page.family), ("topic", header.topic), ("plugin", header.plugin),
             ("since", header.since), ("platforms", platform_names(header.platforms)), ("targets", header.targets),
@@ -770,7 +823,7 @@ class Build:
         with Progress("Globals", len(bases)) as bar:
             for index, base in enumerate(bases, 1):
                 out = self.pages[base]
-                from_dir = out.rsplit("/", 1)[0]
+                from_dir = posixpath.dirname(out)
                 items = self.blocks[base]
                 title = items[0].name
                 if len(items) > 1 and any(i.name != items[0].name for i in items):
@@ -786,8 +839,7 @@ class Build:
                     kind, extra = normalize_kind(item.kind)
                     flags = list(dict.fromkeys(item.flags + extra))
                     anchor_id = item.anchor or "top"
-                    signature = squash(renderer.inline(item.title_nodes, from_dir, plain=True))
-                    signature = signature[len(item.name):].strip() if signature.startswith(item.name) else signature
+                    signature = strip_name(squash(renderer.inline(item.title_nodes, from_dir, plain=True)), item.name)
                     lines += [
                         f'<a id="{anchor_id}"></a>',
                         "",
@@ -817,7 +869,7 @@ class Build:
         with Progress("FAQ", len(self.faqs)) as bar:
             for index, base in enumerate(sorted(self.faqs), 1):
                 out = self.pages[base]
-                from_dir = out.rsplit("/", 1)[0]
+                from_dir = posixpath.dirname(out)
                 items = self.blocks[base]
                 lines = []
                 for item in items:
@@ -865,7 +917,7 @@ class Build:
         for base in sorted(self.topics):
             topic = self.topics[base]
             out = self.pages[base]
-            from_dir = out.rsplit("/", 1)[0]
+            from_dir = posixpath.dirname(out)
             lines = [f"# {topic.name}", ""]
             lines += renderer.blocks(topic.description_nodes, from_dir, level=2)
             classes = self.topic_classes.get(topic.name, [])
@@ -905,7 +957,7 @@ class Build:
         for base in sorted(self.plugins):
             plugin = self.plugins[base]
             out = self.pages[base]
-            from_dir = out.rsplit("/", 1)[0]
+            from_dir = posixpath.dirname(out)
             lines = frontmatter([
                 ("name", plugin.name), ("kind", "plugin"), ("platforms", platform_names(plugin.platforms)),
                 ("parts", len(plugin.parts)), ("source", f"{base}.html"), ("url", self.public_url(base)),
@@ -1064,7 +1116,10 @@ def run_build(args: argparse.Namespace) -> int:
     finally:
         archive.close()
 
-    pruned = prune_stale(dest, build.expected) if build.classes else 0
+    if not build.classes:
+        print(f"{zip_path.name} yielded no class pages; the page layout may have changed. Nothing was pruned or recorded.", file=sys.stderr)
+        return 1
+    pruned = prune_stale(dest, build.expected)
     write_build_state(dest, number, examples)
     print(f"\nDone. {len(build.class_rows)} classes, {len(build.member_rows)} members.")
     print(f"  {build.written} files written or updated")
@@ -1074,6 +1129,15 @@ def run_build(args: argparse.Namespace) -> int:
         print(f"  {build.empty_pages} global or FAQ pages have no item block and got no file")
     if pruned:
         print(f"  {pruned} stale files pruned")
+    # Silent drift in the page template shows up here, not as an error.
+    if not build.deprecated:
+        print("  warning: no deprecated item was found; the deprecation markup may have changed", file=sys.stderr)
+    if build.orphan_members:
+        print(f"  warning: {build.orphan_members} member pages name no owning class and were filed under globals/", file=sys.stderr)
+    if build.blank_plugins:
+        print(f"  warning: {build.blank_plugins} class pages have a Plugin column that read as empty", file=sys.stderr)
+    if archive.notes is None:
+        print(f"  warning: the archive has no {RELEASE_NOTES}; release-notes.md was not written", file=sys.stderr)
     print(f"  {dest / 'classes.tsv'}")
     print(f"  {dest / 'members.tsv'}")
     unresolved = build.renderer.resolver.unresolved
@@ -1120,7 +1184,10 @@ def build_parser() -> argparse.ArgumentParser:
         "dest", nargs="?", default=DEFAULT_ASSETS, metavar="PATH",
         help="where to download (default: assets/monkeybreadsoftware.de/)",
     )
-    sync.add_argument("--force", action="store_true", help="download the archive even when it is already on disk")
+    sync.add_argument(
+        "--force", action="store_true",
+        help="download the listing's newest archive even when it is already on disk; any other archive in PATH, a newer one included, is removed",
+    )
     sync.add_argument(
         "--release", type=release_arg, metavar="NNN",
         help="download a specific release by archive number, e.g. 263 for 26.3, instead of the newest",
@@ -1183,6 +1250,10 @@ def main(argv: list[str]) -> int:
     except KeyboardInterrupt:
         print("\nInterrupted.", file=sys.stderr)
         return 130
+    except OSError as exc:
+        where = f" {exc.filename}" if exc.filename else ""
+        print(f"Could not read or write{where} ({exc.strerror or exc}).", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":
