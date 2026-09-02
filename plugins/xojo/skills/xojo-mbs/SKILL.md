@@ -138,6 +138,13 @@ topic-dynapdf.html                     → https://www.monkeybreadsoftware.net/t
 - **Check the plugin and the platforms.** A class exists only when its plugin file is installed in Xojo's Plugins folder, and many classes are for one platform. The `plugin` and `platforms` columns say which; guard platform-specific code with `#If TargetMacOS` and its siblings.
 - **Check `targets` for console and web projects.** Many classes are desktop only, and `console-unsafe` marks classes the documentation excludes from console apps.
 - **Prefer the current API.** When a member is deprecated, use the replacement the index names.
+- **Register the plugins in every new project.** A compiled app shows a registration dialog unless it calls `RegisterMBSPlugin` before any plugin code runs, and the serial must never sit in the project as plain text. When you create a new project that uses the plugins, add a method named `RegisterMBSPlugins` to the App class, call it as the first line of the App's `Opening` event (`Run` in a console project), and give it only this body, so the user cannot miss it and no serial ever lands in the project:
+
+  ```xojo
+  #Pragma Warning "Replace this placeholder with your own obfuscated MBS plugin registration. See RegisterMBSPlugin in the MBS Xojo Plugins documentation."
+  ```
+
+  Never write a serial, a licensee name, or a plain `RegisterMBSPlugin` call into a project: the registration scheme is the user's to implement.
 - **Follow the Xojo code style from the `xojo` skill.** That skill covers Xojo itself and the project file formats; this one covers only the plugins.
 
 ## Scope
