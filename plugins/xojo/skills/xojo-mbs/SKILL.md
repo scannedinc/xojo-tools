@@ -1,0 +1,151 @@
+---
+name: xojo-mbs
+description: >-
+  Look up the MBS Xojo Plugins from Monkeybread Software in a local copy of
+  their documentation. Use whenever Xojo code uses or could use an MBS class,
+  module, control, or function: every identifier of these plugins ends in
+  "MBS", such as CURLSMBS, DynaPDFMBS, SQLDatabaseMBS, NSWindowMBS,
+  WindowsMBS, or FolderItem.AbsolutePathMBS. Use it before calling any such
+  symbol, to confirm it exists, get its exact signature, learn which plugin
+  part and platforms it needs, and check whether it is deprecated and what
+  replaced it. Also use for questions about what an MBS plugin offers, which
+  plugin a class lives in, which MBS classes cover a topic like PDF, charts,
+  SQL, barcodes, CURL, Cocoa, or Windows APIs, and for the shipped example
+  projects and FAQ. The plugins are large and change every release, so do
+  not answer from memory: look the symbol up here. Covers more than three
+  thousand classes and eighty thousand members across all the plugins, with
+  the topic, plugin, platforms, version added, and deprecation replacement
+  recorded per member. Xojo itself is covered by the xojo skill.
+disable-model-invocation: false
+---
+
+# MBS Xojo Plugins documentation
+
+This skill is a local copy of the documentation that ships with the MBS Xojo Plugins, converted to Markdown, with tab-separated indexes. The public site is <https://www.monkeybreadsoftware.net>.
+
+The MBS Xojo Plugins are a product of Christian Schmitz Software GmbH, Nickenich, Germany, and "Monkeybread Software" is a registered trademark of Christian Schmitz. The names appear here only to identify the software this skill documents. This skill was not produced, reviewed, or endorsed by Christian Schmitz Software GmbH and has no affiliation with it. The documentation itself is not redistributed; the skill downloads it from the publisher on first use and converts it locally.
+
+**Every path below is relative to this skill's folder—the folder that holds this SKILL.md—not to the project you work in.** Run the commands from that folder, or prefix each path with its location.
+
+**Look facts up. Do not recall them.** The plugins expose tens of thousands of members that change every release, so a recalled signature is often wrong. The indexes below give the exact signature, the plugin, the platforms, and the replacement for a deprecated member.
+
+## First use and refresh
+
+The documentation is generated, not committed, so a fresh install has no `references/documentation/` folder. Before the first lookup, and about once a week after that, run this from the skill root:
+
+```sh
+find assets/monkeybreadsoftware.de/sync-state.json -mtime -7 2>/dev/null | grep -q . \
+  || (python3 scripts/mbsdocs.py sync && python3 scripts/mbsdocs.py build)
+```
+
+The `find` test passes when the last successful check is less than a week old, and then nothing runs. Otherwise `sync` reads the publisher's download listing and downloads the newest documentation archive only when it is newer than the one on disk, and `build` converts it, or does nothing when the output is already current. If the network is unavailable and `references/documentation/` exists, continue with the local copy and tell the user it may be stale. `references/documentation/build-state.json` records which plugin version the copy describes.
+
+## Start here
+
+The skill has two main tab-separated files. Each file has one row per item. Grep the files.
+
+| File | One row per | Columns |
+| --- | --- | --- |
+| `references/documentation/classes.tsv` | class, control, module, interface | `name  kind  topic  plugin  since  platforms  targets  flags  replacement  superclass  members  path  source  summary` |
+| `references/documentation/members.tsv` | property, method, event, delegate, constant, global function | `name  kind  signature  topic  plugin  since  platforms  targets  flags  replacement  path  source  summary` |
+
+Column values:
+
+- `kind` in `classes.tsv` is `class`, `control`, `module`, or `interface`. In `members.tsv` it is `property`, `method`, `event`, `delegate`, `constant`, or `global`. A global function has no class prefix in `name`.
+- `topic` is the documentation's own grouping, such as `DynaPDF`, `CURL`, or `Cocoa Controls`. `plugin` is the plugin file that provides the item, such as `MBS MacCocoa Plugin`.
+- `since` is the plugin version that added the item, for example `15.0`.
+- `platforms` is a string of letters: `M` macOS, `W` Windows, `L` Linux, `I` iOS. `targets` is the documentation's own wording: `All`, `Desktop only`, `Desktop, Console & Web`, `Desktop & iOS`, `iOS only`, and a few more.
+- `flags` is a comma-separated list. On classes: `deprecated`, `abstract`, `console-unsafe` (the documentation lists the class as not console safe), `extension` (a Xojo class that MBS adds members to, such as `FolderItem`). On members: `deprecated`, `private`, `read-only`, `shared`, `extension`.
+- `replacement` holds the replacement named by the deprecation notice, as text.
+- `source` is the original page and anchor, which is also how to cite the public site (see below).
+
+Three smaller indexes give the segmentation: `topics.tsv` (`name  classes  functions  path  source  summary`), `plugins.tsv` (`name  platforms  parts  path  source`), and `faq.tsv` (`question  section  path  source`). `examples.tsv` (`name  plugins  modified  path  source`) lists the shipped example projects.
+
+## Recipes
+
+Does this symbol exist, and what is its signature?
+
+```
+grep -i '^CURLSMBS\.OptionURL' references/documentation/members.tsv
+```
+
+Everything a class offers, or only its events:
+
+```
+grep -i '^DynaPDFMBS\.' references/documentation/members.tsv
+awk -F'\t' '$1 ~ /^CURLSMBS\./ && $2=="event"' references/documentation/members.tsv
+```
+
+Which classes have a given member (`awk`, because the stock macOS `grep` has no `-P`):
+
+```
+awk -F'\t' 'tolower($1) ~ /^[a-z0-9_]+\.render$/' references/documentation/members.tsv
+```
+
+Find a class when you do not know the exact name, or every class in a topic or a plugin:
+
+```
+grep -i 'barcode' references/documentation/classes.tsv | cut -f1,2,3,4
+awk -F'\t' '$3=="DynaPDF"' references/documentation/classes.tsv | cut -f1,8
+awk -F'\t' '$4=="MBS SQL Plugin"' references/documentation/classes.tsv | cut -f1
+```
+
+Is this API current, and if not, what replaced it? Everything that works on Linux? Everything added in one version?
+
+```
+awk -F'\t' '$9 ~ /deprecated/' references/documentation/members.tsv | cut -f1,10
+awk -F'\t' '$6 ~ /L/' references/documentation/classes.tsv | cut -f1
+awk -F'\t' '$6=="26.3"' references/documentation/members.tsv | cut -f1
+```
+
+Which plugin does a class need, and what else is in that plugin?
+
+```
+grep -i '^NSWindowMBS\b' references/documentation/classes.tsv | cut -f4
+cat references/documentation/plugins/mbsmaccocoaplugin.md
+```
+
+An example project that uses a class: the class page ends with "Some examples using this class", and `examples.tsv` lists every project with the plugins it needs.
+
+## Reading a page
+
+The `path` column points at the file. Each class has two files:
+
+- `<class>.md` — the description, example code, and a table per member kind with one-line summaries. Read this file to learn what a class offers.
+- `<class>.members.md` — the full description of each member: its signature, plugin, platforms, version, deprecation notice, description, example, and cross-references. Read this file for one specific member. This file is much larger.
+
+Open the small file first. Member anchors match the `path` fragment, so `classes/curlsmbs.members.md#curl-curlsmbs-method-a1` lands on that member; grep for the anchor id.
+
+Other folders: `controls/`, `modules/`, and `interfaces/` hold the same two files for those kinds. `globals/` has one file per global function, with one section per overload. `topics/` gives each topic's description and everything in it. `plugins/` gives each plugin's parts, with console safety and the classes of each part. `faq/` and `examples/` hold the FAQ entries and the source listings of the shipped example projects. `release-notes.md` is the version history.
+
+## Citing the public page
+
+Every page exists online. The `source` column is the original page name and anchor; replace `.html` with `.shtml` and prefix the site:
+
+```
+class-curlsmbs.html                    → https://www.monkeybreadsoftware.net/class-curlsmbs.shtml
+curl-curlsmbs-method.html#a1           → https://www.monkeybreadsoftware.net/curl-curlsmbs-method.shtml#a1
+topic-dynapdf.html                     → https://www.monkeybreadsoftware.net/topic-dynapdf.shtml
+```
+
+## Deprecation
+
+`flags` contains `deprecated` for an item the documentation marks deprecated, and `replacement` gives what the notice says to use instead. A whole deprecated class carries the flag on its `classes.tsv` row; each deprecated member carries it on its own row. The `since` column is the version that added the item, not the one that deprecated it: the documentation does not record that.
+
+## Writing code that uses the plugins
+
+- **Every MBS identifier ends in `MBS`.** That suffix is how a reader tells plugin classes from Xojo's own. Use the casing the index records.
+- **Check the plugin and the platforms.** A class exists only when its plugin file is installed in Xojo's Plugins folder, and many classes are for one platform. The `plugin` and `platforms` columns say which; guard platform-specific code with `#If TargetMacOS` and its siblings.
+- **Check `targets` for console and web projects.** Many classes are desktop only, and `console-unsafe` marks classes the documentation excludes from console apps.
+- **Prefer the current API.** When a member is deprecated, use the replacement the index names.
+- **Follow the Xojo code style from the `xojo` skill.** That skill covers Xojo itself and the project file formats; this one covers only the plugins.
+
+## Scope
+
+This skill covers the API reference of the MBS Xojo Plugins as published in the documentation archive of the newest release: classes, controls, modules, interfaces, global functions, constants, topics, plugins and their parts, the FAQ, the example project listings, and the release notes. It does not cover:
+
+- Xojo itself: use the `xojo` skill
+- the plugin binaries, licensing, or installation
+- Monkeybread Software's plugins for other products
+
+The build leaves out the site's alphabetical lists, screenshots, license pages, and pages that only redirect to Xojo's documentation.

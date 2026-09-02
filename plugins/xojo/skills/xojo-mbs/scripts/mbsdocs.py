@@ -1,0 +1,1143 @@
+#!/usr/bin/env python3
+"""Download the MBS Xojo Plugins documentation and convert it for agent use.
+
+    sync    download the newest documentation archive into assets/
+    build   convert the archive into Markdown and index files in references/
+
+Monkeybread Software publishes the documentation of every release as one zip
+file, `MBS-Xojo-Plugins-docs<NNN>.zip`, in a plain directory listing. `sync`
+reads that listing, picks the largest release number, and downloads the zip
+only when it is newer than the one on disk. The documentation of a release
+never changes after it ships, so there is nothing to revalidate: a repeat
+`sync` is one small request for the listing. `build` reads the pages straight
+out of the zip.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import sys
+import time
+import zipfile
+from datetime import datetime, timezone
+from pathlib import Path
+
+from helptext import HelpConfig, HelpfulParser, SECONDS_MAX, nonneg_int
+from httpclient import RequestError, Session
+from progress import Progress, megabytes
+from mbsconvert import (
+    ClassPage,
+    ConstRow,
+    FAMILIES,
+    FAMILY_DIR,
+    Item,
+    KIND_HEADINGS,
+    KIND_ORDER,
+    Node,
+    PLATFORM_NAMES,
+    Renderer,
+    Resolver,
+    decode,
+    first_sentence,
+    member_anchor,
+    normalize_kind,
+    owner_of,
+    parse_blocks,
+    parse_class_page,
+    parse_const_page,
+    parse_example_page,
+    parse_html,
+    parse_part_page,
+    parse_plugin_page,
+    parse_topic_page,
+    relative,
+    split_link,
+    squash,
+    text_of,
+)
+
+LISTING_URL = "https://www.monkeybreadsoftware.de/xojo/download/plugin/"
+SITE_URL = "https://www.monkeybreadsoftware.net/"
+ZIP_NAME = re.compile(r"^MBS-Xojo-Plugins-docs(\d+)\.zip$")
+ZIP_LINK = re.compile(r'href="(MBS-Xojo-Plugins-docs(\d+)\.zip)"')
+SCRIPT_DIR = Path(__file__).resolve().parent
+SKILL_DIR = SCRIPT_DIR.parent
+DEFAULT_ASSETS = SKILL_DIR / "assets" / "monkeybreadsoftware.de"
+DEFAULT_REFERENCES = SKILL_DIR / "references" / "documentation"
+SYNC_STATE_NAME = "sync-state.json"
+BUILD_STATE_NAME = "build-state.json"
+# Bump when the conversion changes, so an existing build is redone.
+CONVERTER_VERSION = 1
+USER_AGENT = (
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0 Safari/605.1.15"
+)
+DOWNLOAD_RETRIES = 3
+HTML_FOLDER = "HTML files/files/"
+RELEASE_NOTES = "Release Notes.html"
+
+DOCS_PROG = "python3 scripts/mbsdocs.py"
+DOCS_COLOR_ENV = "XOJO_DOCS_COLOR"
+
+DOCS_COMMAND_BLURBS = {
+    "sync": "Download the newest documentation archive into assets/",
+    "build": "Convert the archive into Markdown and indexes in references/",
+}
+
+DOCS_HELP = HelpConfig(
+    prog=DOCS_PROG,
+    command_blurbs=DOCS_COMMAND_BLURBS,
+    root_examples=("sync", "build"),
+    command_examples={
+        "sync": ("sync", "sync --force", "sync --release 263"),
+        "build": ("build", "build --force", "build --no-examples"),
+    },
+    learn_more=(
+        "The two commands are ordered: sync downloads, then build converts.",
+        "Both default to the skill's own assets/ and references/ folders,",
+        "wherever you run the script from.",
+    ),
+    color_env=DOCS_COLOR_ENV,
+)
+
+
+class DocsParser(HelpfulParser):
+    help_config = DOCS_HELP
+
+
+def pos_float(value: str) -> float:
+    try:
+        number = float(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError("must be a number")
+    if not 0 < number <= SECONDS_MAX:  # False for nan, on purpose
+        raise argparse.ArgumentTypeError("must be greater than zero, at most %d" % SECONDS_MAX)
+    return number
+
+
+def release_arg(value: str) -> int:
+    """The number in the archive name: 263 for version 26.3."""
+    if not re.fullmatch(r"\d{2,4}", value.strip()):
+        raise argparse.ArgumentTypeError(f"expected a release number like 263, got {value!r}")
+    return int(value.strip())
+
+
+def version_label(number: int) -> str:
+    """263 -> '26.3': the archive number is the version without its dot."""
+    return f"{number // 10}.{number % 10}"
+
+
+def utc_now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+# ==========================================================================
+# sync
+# ==========================================================================
+
+
+def make_session() -> Session:
+    session = Session()
+    session.headers["User-Agent"] = USER_AGENT
+    return session
+
+
+def newest_in_listing(html: str) -> tuple[int, str] | None:
+    """The largest release number linked from the download listing."""
+    best = None
+    for match in ZIP_LINK.finditer(html):
+        number = int(match.group(2))
+        if best is None or number > best[0]:
+            best = (number, match.group(1))
+    return best
+
+
+def local_archives(root: Path) -> list[tuple[int, Path]]:
+    found = []
+    for path in root.glob("MBS-Xojo-Plugins-docs*.zip"):
+        match = ZIP_NAME.match(path.name)
+        if match:
+            found.append((int(match.group(1)), path))
+    return sorted(found)
+
+
+def newest_local(root: Path) -> tuple[int, Path] | None:
+    archives = local_archives(root)
+    return archives[-1] if archives else None
+
+
+def archive_is_usable(path: Path) -> bool:
+    """A complete zip that holds the HTML documentation folder."""
+    try:
+        with zipfile.ZipFile(path) as zf:
+            names = zf.namelist()
+            if not any(name.endswith(HTML_FOLDER + "index.html") for name in names):
+                return False
+            return zf.testzip() is None
+    except (zipfile.BadZipFile, OSError):
+        return False
+
+
+def read_json(path: Path) -> dict:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def write_sync_state(root: Path, number: int, filename: str) -> None:
+    state = {
+        "checked": utc_now(),
+        "release": number,
+        "version": version_label(number),
+        "file": filename,
+    }
+    (root / SYNC_STATE_NAME).write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+
+
+def fetch_listing(session: Session, timeout: float) -> str:
+    last: Exception | None = None
+    for attempt in range(1, DOWNLOAD_RETRIES + 2):
+        try:
+            with session.get(LISTING_URL, timeout=timeout) as response:
+                if response.status_code == 200:
+                    return b"".join(response.iter_content()).decode("utf-8", "replace")
+                last = RequestError(f"HTTP {response.status_code}")
+        except RequestError as exc:
+            last = exc
+        if attempt <= DOWNLOAD_RETRIES:
+            time.sleep(2.0 ** (attempt - 1))
+    raise RequestError(str(last) if last else "no response")
+
+
+def download_archive(session: Session, url: str, target: Path, timeout: float) -> None:
+    """Download to a .part file and rename, so a truncated file never counts."""
+    tmp = target.with_name(target.name + ".part")
+    last: Exception | None = None
+    for attempt in range(1, DOWNLOAD_RETRIES + 2):
+        try:
+            with session.get(url, timeout=timeout) as response:
+                if response.status_code != 200:
+                    raise RequestError(f"HTTP {response.status_code}")
+                total = int(response.headers.get("Content-Length") or 0)
+                received = 0
+                with Progress("Downloading", total) as bar, tmp.open("wb") as handle:
+                    for chunk in response.iter_content(chunk_size=65536):
+                        handle.write(chunk)
+                        received += len(chunk)
+                        bar.update(received, megabytes(received, total))
+                if total and received != total:
+                    raise RequestError(f"short read: {received} of {total} bytes")
+            os.replace(tmp, target)
+            return
+        except RequestError as exc:
+            last = exc
+            tmp.unlink(missing_ok=True)
+            if attempt <= DOWNLOAD_RETRIES:
+                print(f"  download failed ({exc}); retrying", file=sys.stderr)
+                time.sleep(2.0 ** (attempt - 1))
+    raise RequestError(str(last) if last else "download failed")
+
+
+def run_sync(args: argparse.Namespace) -> int:
+    root = Path(args.dest).expanduser()
+    root.mkdir(parents=True, exist_ok=True)
+    session = make_session()
+    current = newest_local(root)
+
+    print(f"Syncing {LISTING_URL} -> {root}\n")
+    if args.release is not None:
+        number, filename = args.release, f"MBS-Xojo-Plugins-docs{args.release}.zip"
+    else:
+        try:
+            newest = newest_in_listing(fetch_listing(session, args.timeout))
+        except RequestError as exc:
+            print(f"Could not read the download listing ({exc}).", file=sys.stderr)
+            if current:
+                print(
+                    f"The local archive {current[1].name} was left as it is; "
+                    "re-run sync later.",
+                    file=sys.stderr,
+                )
+            return 1
+        if newest is None:
+            print("The download listing names no documentation archive.", file=sys.stderr)
+            return 1
+        number, filename = newest
+    print(f"Newest release: {version_label(number)} ({filename})")
+
+    target = root / filename
+    if not args.force and target.exists() and (current is None or current[0] <= number) and archive_is_usable(target):
+        print(f"  {filename} is already downloaded\n")
+        write_sync_state(root, number, filename)
+        print("Archive is current. Run `build` to refresh references/.")
+        return 0
+    if current and current[0] > number and not args.force and args.release is None:
+        print(f"  a newer local archive exists ({current[1].name}); keeping it\n")
+        write_sync_state(root, current[0], current[1].name)
+        return 0
+
+    try:
+        download_archive(session, LISTING_URL + filename, target, args.timeout)
+    except KeyboardInterrupt:
+        print("\nInterrupted.", file=sys.stderr)
+        return 130
+    except RequestError as exc:
+        print(f"Download failed ({exc}).", file=sys.stderr)
+        return 1
+    print(f"  downloaded {target.stat().st_size // (1024 * 1024)} MB")
+    if not archive_is_usable(target):
+        target.unlink(missing_ok=True)
+        print(f"{filename} is not a usable documentation archive; deleted.", file=sys.stderr)
+        return 1
+    for other_number, other in local_archives(root):
+        if other != target:
+            other.unlink()
+            print(f"  removed {other.name}")
+    write_sync_state(root, number, filename)
+    print("\nArchive is current. Run `build` to refresh references/.")
+    return 0
+
+
+# ==========================================================================
+# build
+# ==========================================================================
+
+SKIP_PREFIXES = (
+    "plugincontent-",   # every item of a plugin: derived from the pages we convert
+    "redirect-",        # forwards to documentation.xojo.com
+    "newinversion",     # per-release lists; every item carries its own version
+    "screenshot",
+    "license",
+    "classes-",         # alphabetical and filtered class lists
+    "examples-",        # per-plugin example lists; examples.tsv covers them
+)
+
+
+def classify(base: str) -> str:
+    """Which kind of page a basename is; '' for pages the build skips."""
+    if "-" not in base:
+        return ""  # index and service pages
+    if base.startswith(SKIP_PREFIXES):
+        return ""
+    family = base.split("-", 1)[0]
+    if family in FAMILIES:
+        if base.endswith("-const"):
+            return "const"
+        if base.endswith("-sharedmethods"):
+            return ""
+        return "class"
+    if family == "topic":
+        return "topic"
+    if family == "global":
+        return "global"
+    if family == "faq":
+        return "faq"
+    if family == "example":
+        return "example"
+    if family == "plugins":
+        return "plugin"
+    if family == "pluginpart":
+        return "part"
+    return "member"
+
+
+def write_if_changed(path: Path, text: str) -> bool:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists() and path.read_text(encoding="utf-8") == text:
+        return False
+    path.write_text(text, encoding="utf-8")
+    return True
+
+
+def join(lines: list[str]) -> str:
+    out: list[str] = []
+    for line in lines:
+        if not line.strip():
+            if out and not out[-1]:
+                continue
+            out.append("")
+        else:
+            out.append(line.rstrip())
+    while out and not out[0]:
+        out.pop(0)
+    while out and not out[-1]:
+        out.pop()
+    return "\n".join(out) + "\n"
+
+
+def tsv(path: Path, header: tuple[str, ...], rows: list[tuple[str, ...]]) -> None:
+    def clean(value: str) -> str:
+        return " ".join(str(value).split())
+
+    text = "\t".join(header) + "\n"
+    text += "".join("\t".join(clean(c) for c in row) + "\n" for row in rows)
+    write_if_changed(path, text)
+
+
+def prune_stale(dest: Path, expected: set[Path]) -> int:
+    folded = {str(p).casefold() for p in expected}
+    pruned = 0
+    for path in dest.rglob("*.md"):
+        if path.is_file() and str(path).casefold() not in folded:
+            path.unlink()
+            pruned += 1
+    if pruned:
+        for folder in sorted((p for p in dest.rglob("*") if p.is_dir()), reverse=True):
+            if not any(folder.iterdir()):
+                folder.rmdir()
+    return pruned
+
+
+def summary_of(body: list) -> str:
+    """The first sentence of the description: the text before any block."""
+    run = []
+    for node in body:
+        if isinstance(node, Node) and node.tag in ("fieldset", "p", "ul", "ol", "table", "div", "h3", "h4", "pre"):
+            if run:
+                break
+            if node.tag == "p":
+                run.append(node)
+                break
+            continue
+        run.append(node)
+    return first_sentence(text_of(run))
+
+
+class Archive:
+    """The documentation zip, addressed by lowercased page basename."""
+
+    def __init__(self, path: Path):
+        self.path = path
+        self.zip = zipfile.ZipFile(path)
+        self.pages: dict[str, zipfile.ZipInfo] = {}
+        self.notes: zipfile.ZipInfo | None = None
+        for info in self.zip.infolist():
+            name = info.filename
+            if name.endswith("/"):
+                continue
+            folder, _, base = name.rpartition("/")
+            if folder.endswith(HTML_FOLDER.rstrip("/")) and base.lower().endswith(".html"):
+                self.pages[base[:-5].lower()] = info
+            elif base == RELEASE_NOTES and folder.count("/") == 0:
+                self.notes = info
+
+    def read(self, base: str) -> bytes:
+        return self.zip.read(self.pages[base])
+
+    def text(self, base: str) -> str:
+        return decode(self.read(base))
+
+    def close(self) -> None:
+        self.zip.close()
+
+
+class Build:
+    def __init__(self, archive: Archive, dest: Path, release: int, examples: bool):
+        self.archive = archive
+        self.dest = dest
+        self.release = release
+        self.with_examples = examples
+        self.classes: dict[str, ClassPage] = {}
+        self.const_pages: dict[str, list[ConstRow]] = {}
+        self.topics: dict[str, object] = {}
+        self.plugins: dict[str, object] = {}
+        self.parts: dict[str, object] = {}
+        self.member_pages: dict[str, list[str]] = {}    # owner -> pages
+        self.unowned: list[str] = []
+        self.globals: list[str] = []
+        self.faqs: list[str] = []
+        self.examples: list[str] = []
+        self.console_unsafe: set[str] = set()
+        self.pages: dict[str, str] = {}                 # base -> output path
+        self.owners: dict[str, str] = {}
+        self.class_rows: list[tuple[str, ...]] = []
+        self.member_rows: list[tuple[str, ...]] = []
+        self.topic_rows: list[tuple[str, ...]] = []
+        self.plugin_rows: list[tuple[str, ...]] = []
+        self.faq_rows: list[tuple[str, ...]] = []
+        self.example_rows: list[tuple[str, ...]] = []
+        self.expected: set[Path] = set()
+        self.written = 0
+        self.member_count = 0
+        self.missing_blocks = 0
+        # Everything a topic lists: (topic name) -> lists of rows.
+        self.topic_classes: dict[str, list[tuple[str, str, str, str]]] = {}
+        self.topic_globals: dict[str, list[tuple[str, str, str]]] = {}
+        self.topic_extensions: dict[str, list[tuple[str, str, str]]] = {}
+        self.renderer: Renderer | None = None
+
+    # -- pass 1: classify and parse the small page families ----------------
+
+    def scan(self) -> None:
+        bases = sorted(self.archive.pages)
+        with Progress("Reading", len(bases)) as bar:
+            for index, base in enumerate(bases, 1):
+                kind = classify(base)
+                # A page named like a class page can be a member page of a
+                # Xojo class MBS extends: control-calayermbs.html documents
+                # Control.CALayerMBS. A member page carries item titles.
+                if kind == "class" and b"ItemTitle" in self.archive.read(base):
+                    kind = "member"
+                if kind == "class":
+                    page = parse_class_page(base, parse_html(self.archive.text(base)))
+                    self.classes[base] = page
+                    self.pages[base] = f"{FAMILY_DIR[page.family]}/{base.split('-', 1)[1]}.md"
+                elif kind == "const":
+                    self.const_pages[base] = parse_const_page(base, parse_html(self.archive.text(base)))
+                elif kind == "topic":
+                    self.topics[base] = parse_topic_page(base, parse_html(self.archive.text(base)))
+                    self.pages[base] = f"topics/{base.split('-', 1)[1]}.md"
+                elif kind == "plugin":
+                    self.plugins[base] = parse_plugin_page(base, parse_html(self.archive.text(base)))
+                    self.pages[base] = f"plugins/{base.split('-', 1)[1]}.md"
+                elif kind == "part":
+                    self.parts[base] = parse_part_page(base, parse_html(self.archive.text(base)))
+                elif kind == "global":
+                    self.globals.append(base)
+                    self.pages[base] = f"globals/{base.split('-', 1)[1]}.md"
+                elif kind == "faq":
+                    self.faqs.append(base)
+                    self.pages[base] = f"faq/{base.split('-', 1)[1]}.md"
+                elif kind == "example":
+                    if self.with_examples:
+                        self.examples.append(base)
+                        self.pages[base] = f"examples/{base.split('-', 1)[1]}.md"
+                elif kind == "member":
+                    owner = owner_of(self.archive.read(base))
+                    if owner:
+                        self.owners[base] = owner
+                        self.member_pages.setdefault(owner, []).append(base)
+                    else:
+                        self.unowned.append(base)
+                        self.pages[base] = f"globals/{base}.md"
+                if index % 50 == 0 or index == len(bases):
+                    bar.update(index, f"{index}/{len(bases)}")
+        # Class listings name the member pages too; they fill any gap the
+        # "Back to" link left, and they attach an unlisted -const page.
+        for base, page in self.classes.items():
+            for ref in page.members:
+                if ref.page not in self.owners and ref.page in self.archive.pages and classify(ref.page) == "member":
+                    self.owners[ref.page] = base
+                    self.member_pages.setdefault(base, []).append(ref.page)
+                    if ref.page in self.unowned:
+                        self.unowned.remove(ref.page)
+                        self.pages.pop(ref.page, None)
+            const_base = base + "-const"
+            if const_base in self.const_pages and const_base not in page.const_pages:
+                page.const_pages.append(const_base)
+        for listing, flag in (("classes-unsafe", True),):
+            if listing in self.archive.pages:
+                root = parse_html(self.archive.text(listing))
+                for a in root.find_all("a"):
+                    base = split_link(a.attrs.get("href", ""))[0]
+                    if base in self.classes:
+                        self.console_unsafe.add(base)
+        part_owner = {}
+        for base, part in self.parts.items():
+            for plugin_base, plugin in self.plugins.items():
+                if any(source == base for _, source in plugin.parts):
+                    part_owner[base] = plugin_base
+                    break
+        resolver = Resolver(self.pages, self.owners, part_owner)
+        resolver.site_url = SITE_URL
+        # Some pages link a delegate as delegate-<class>-<name>.html when its
+        # block lives on a <topic>-<class>-<name>.html page; point the alias
+        # at that block.
+        for base, page in self.classes.items():
+            members_out = self.pages[base][: -len(".md")] + ".members.md"
+            for ref in page.members:
+                if ref.kind == "delegate":
+                    alias = f"delegate-{base.split('-', 1)[1]}-{ref.name.lower()}"
+                    resolver.aliases.setdefault(alias, (members_out, member_anchor(ref.page, ref.anchor)))
+        self.renderer = Renderer(resolver)
+
+    # -- pass 2: classes with their members ---------------------------------
+
+    def convert_classes(self) -> None:
+        renderer = self.renderer
+        with Progress("Classes", len(self.classes)) as bar:
+            for index, base in enumerate(sorted(self.classes), 1):
+                page = self.classes[base]
+                self.convert_class(page)
+                bar.update(index, f"{index}/{len(self.classes)}")
+
+    def convert_class(self, page: ClassPage) -> None:
+        out = self.pages[page.source]
+        from_dir = out.rsplit("/", 1)[0]
+        members_out = out[: -len(".md")] + ".members.md"
+        renderer = self.renderer
+
+        # Every member block on the pages this class owns, keyed by (page, anchor).
+        items: dict[tuple[str, str], Item] = {}
+        for member_page in sorted(set(self.member_pages.get(page.source, []))):
+            for item in parse_blocks(member_page, parse_html(self.archive.text(member_page))):
+                if item.anchor:
+                    items[(member_page, item.anchor)] = item
+                else:
+                    items[(member_page, f"x{len(items)}")] = item
+        consts: dict[str, ConstRow] = {}
+        for const_page in page.const_pages:
+            for row in self.const_pages.get(const_page, []):
+                consts.setdefault(row.name.lower(), row)
+        for row in page.inline_consts:
+            if (row.page, row.anchor) in items or row.name.lower() in consts:
+                continue
+            consts.setdefault(row.name.lower(), row)
+
+        # Merge what the class listing says with what the member page says.
+        summaries: dict[tuple[str, str], str] = {}
+        for ref in page.members:
+            summaries[(ref.page, ref.anchor)] = ref.summary
+            key = (ref.page, ref.anchor)
+            if key not in items:
+                self.missing_blocks += 1
+                item = Item(page=ref.page, anchor=ref.anchor, title=ref.name + " " + squash(text_of(ref.rest_nodes)))
+                item.title_nodes = [ref.name, *ref.rest_nodes]
+                item.header.type = ref.kind
+                item.flags = list(ref.flags)
+                items[key] = item
+
+        def sort_key(entry):
+            item = entry[1]
+            kind, _ = normalize_kind(item.kind)
+            order = KIND_ORDER.index(kind) if kind in KIND_ORDER else len(KIND_ORDER)
+            return (order, item.name.lower(), item.page, item.anchor)
+
+        ordered = sorted(items.items(), key=sort_key)
+        rows_by_kind: dict[str, list[str]] = {}
+        member_lines: list[str] = []
+        title = f"{page.name} {page.family}" if page.family != "class" or not page.extension else f"{page.name} class"
+        member_lines += [f"# {page.name} members", "", f"[← back to {page.name}]({relative(out, from_dir)})", ""]
+        current_kind = None
+        current_group = None
+        for (member_page, anchor), item in ordered:
+            kind, extra = normalize_kind(item.kind)
+            flags = list(dict.fromkeys(item.flags + extra))
+            body_text = squash(text_of(item.body))
+            if kind == "property" and "(read only property)" in body_text.lower() and "read-only" not in flags:
+                flags.append("read-only")
+            if page.extension and "extension" not in flags:
+                flags.append("extension")
+            if kind != current_kind:
+                member_lines += ["", f"## {KIND_HEADINGS.get(kind, kind.capitalize() + 's')}", ""]
+                if kind == "constant":
+                    member_lines += ['<a id="constants"></a>', ""]
+                current_kind = kind
+                current_group = None
+            if item.group and item.group != current_group:
+                member_lines += [f"**{item.group}**", ""]
+                current_group = item.group
+            anchor_id = member_anchor(member_page, anchor)
+            qualified = f"{page.name}.{item.name}"
+            signature = squash(renderer.inline(item.title_nodes, from_dir, plain=True))
+            signature = signature[len(item.name):].strip() if signature.startswith(item.name) else signature
+            linked = strip_name(squash(renderer.inline(item.title_nodes, from_dir)), item.name)
+            member_lines += [
+                f'<a id="{anchor_id}"></a>',
+                "",
+                f"### {qualified}",
+                "",
+                f"**{item.name}** {linked}".strip(),
+                "",
+                renderer.meta_line(item.header, item.kind, flags, from_dir),
+                "",
+            ]
+            member_lines += renderer.deprecation_lines(flags, item.replacement_nodes, from_dir)
+            member_lines += renderer.blocks(item.body, from_dir, level=3)
+            summary = summary_of(item.body) or summaries.get((member_page, anchor), "")
+            path = f"{members_out}#{anchor_id}"
+            source = f"{member_page}.html#{anchor}" if anchor else f"{member_page}.html"
+            self.member_rows.append(
+                (
+                    qualified, kind, signature, item.header.topic, item.header.plugin, item.header.since,
+                    item.header.platforms, item.header.targets, ",".join(flags), item.replacement,
+                    path, source, summary,
+                )
+            )
+            rows_by_kind.setdefault(kind, []).append(
+                f"| [{item.name}]({relative(members_out, from_dir)}#{anchor_id}) | {escape(signature)} | {escape(summary)} |"
+            )
+            if page.extension and item.header.topic:
+                self.topic_extensions.setdefault(item.header.topic, []).append((qualified, path, summary))
+        if consts:
+            if current_kind != "constant":
+                member_lines += ["", "## Constants", "", '<a id="constants"></a>', ""]
+            for name in sorted(consts, key=lambda n: consts[n].name.lower()):
+                row = consts[name]
+                anchor_id = f"const-{name}"
+                description = " ".join(renderer.paragraph_lines(row.description_nodes, from_dir))
+                member_lines += [f'<a id="{anchor_id}"></a>', "", f"**{row.name}** = {row.value}", ""]
+                if description:
+                    member_lines += [description, ""]
+                summary = first_sentence(text_of(row.description_nodes))
+                qualified = f"{page.name}.{row.name}"
+                self.member_rows.append(
+                    (
+                        qualified, "constant", f"= {row.value}", page.item.header.topic, page.item.header.plugin, "",
+                        page.item.header.platforms, page.item.header.targets, "", "",
+                        f"{members_out}#{anchor_id}", f"{page.source}-const.html", summary,
+                    )
+                )
+                rows_by_kind.setdefault("constant", []).append(
+                    f"| [{row.name}]({relative(members_out, from_dir)}#{anchor_id}) | {escape(row.value)} | {escape(summary)} |"
+                )
+
+        count = sum(len(v) for v in rows_by_kind.values())
+        self.member_count += count
+
+        # The class page itself.
+        flags = list(page.flags)
+        if page.extension:
+            flags.append("extension")
+        if page.source in self.console_unsafe:
+            flags.append("console-unsafe")
+        lines = [f"# {title}", ""]
+        meta = renderer.meta_line(page.item.header, page.family, [f for f in flags if f not in ("deprecated", "abstract")], from_dir)
+        if meta:
+            lines += [meta, ""]
+        lines += renderer.deprecation_lines(flags, page.item.replacement_nodes, from_dir)
+        if page.superclass:
+            target = renderer.resolver.target(page.superclass_href, from_dir) if page.superclass_href else None
+            lines += [f"Super class: [{page.superclass}]({target})" if target else f"Super class: {page.superclass}", ""]
+        if page.extension:
+            lines += [f"MBS extends the Xojo class {page.name} with the members below. The Xojo class itself is documented by the xojo skill.", ""]
+        lines += renderer.blocks(page.item.body, from_dir, level=2)
+        for kind in KIND_ORDER:
+            rows = rows_by_kind.get(kind)
+            if not rows:
+                continue
+            columns = "| Name | Value | Summary |" if kind == "constant" else "| Name | Signature | Summary |"
+            lines += ["", f"## {KIND_HEADINGS[kind]} ({len(rows)})", "", columns, "| --- | --- | --- |", *rows, ""]
+        for heading, links in (("Sub classes", page.subclasses), ("Interfaces", page.interfaces)):
+            if links:
+                lines += ["", f"## {heading}", ""]
+                for name, href in links:
+                    target = renderer.resolver.target(href, from_dir)
+                    lines.append(f"- [{name}]({target})" if target else f"- {name}")
+                lines.append("")
+        for heading, ul in page.sections:
+            lines += ["", f"## {heading}", ""]
+            lines += renderer.list_lines(ul, from_dir)
+            lines.append("")
+        if count:
+            lines += ["", "---", "", f"[Member details for {page.name}]({relative(members_out, from_dir)}) ({count} members)"]
+        self.write(out, join(lines))
+        if count:
+            self.write(members_out, join(member_lines))
+
+        summary = summary_of(page.item.body)
+        header = page.item.header
+        self.class_rows.append(
+            (
+                page.name, page.family, header.topic, header.plugin, header.since, header.platforms, header.targets,
+                ",".join(flags), page.item.replacement, page.superclass, str(count), out, f"{page.source}.html", summary,
+            )
+        )
+        if header.topic:
+            self.topic_classes.setdefault(header.topic, []).append((page.family, page.name, out, summary))
+
+    # -- globals, FAQ, examples ---------------------------------------------
+
+    def convert_globals(self) -> None:
+        renderer = self.renderer
+        bases = sorted(self.globals) + sorted(self.unowned)
+        with Progress("Globals", len(bases)) as bar:
+            for index, base in enumerate(bases, 1):
+                out = self.pages[base]
+                from_dir = out.rsplit("/", 1)[0]
+                items = parse_blocks(base, parse_html(self.archive.text(base)))
+                if not items:
+                    self.pages.pop(base, None)
+                    continue
+                lines = [f"# {items[0].name}", ""]
+                if len(items) > 1 and any(i.name != items[0].name for i in items):
+                    lines = [f"# {base}", ""]
+                for item in items:
+                    kind, extra = normalize_kind(item.kind)
+                    flags = list(dict.fromkeys(item.flags + extra))
+                    anchor_id = item.anchor or "top"
+                    signature = squash(renderer.inline(item.title_nodes, from_dir, plain=True))
+                    signature = signature[len(item.name):].strip() if signature.startswith(item.name) else signature
+                    lines += [
+                        f'<a id="{anchor_id}"></a>',
+                        "",
+                        f"## {squash(renderer.inline(item.title_nodes, from_dir))}",
+                        "",
+                        renderer.meta_line(item.header, item.kind, flags, from_dir),
+                        "",
+                    ]
+                    lines += renderer.deprecation_lines(flags, item.replacement_nodes, from_dir)
+                    lines += renderer.blocks(item.body, from_dir, level=3)
+                    summary = summary_of(item.body)
+                    path = f"{out}#{anchor_id}"
+                    self.member_rows.append(
+                        (
+                            item.name, kind or "global", signature, item.header.topic, item.header.plugin, item.header.since,
+                            item.header.platforms, item.header.targets, ",".join(flags), item.replacement,
+                            path, f"{base}.html#{item.anchor}" if item.anchor else f"{base}.html", summary,
+                        )
+                    )
+                    if item.header.topic:
+                        self.topic_globals.setdefault(item.header.topic, []).append((item.name, path, summary))
+                self.write(out, join(lines))
+                bar.update(index, f"{index}/{len(bases)}")
+
+    def convert_faqs(self) -> None:
+        renderer = self.renderer
+        with Progress("FAQ", len(self.faqs)) as bar:
+            for index, base in enumerate(sorted(self.faqs), 1):
+                out = self.pages[base]
+                from_dir = out.rsplit("/", 1)[0]
+                items = parse_blocks(base, parse_html(self.archive.text(base)))
+                if not items:
+                    self.pages.pop(base, None)
+                    continue
+                lines = []
+                for item in items:
+                    question = squash(renderer.inline(item.title_nodes, from_dir, plain=True))
+                    lines += [f"# {question}", ""]
+                    if item.owner_name and item.owner_name.upper() != "FAQ":
+                        lines += [f"*{item.owner_name}*", ""]
+                    body = item.body
+                    lines += renderer.blocks(body, from_dir, level=2)
+                    self.faq_rows.append((question, item.owner_name, out, f"{base}.html"))
+                self.write(out, join(lines))
+                bar.update(index, f"{index}/{len(self.faqs)}")
+
+    def convert_examples(self) -> None:
+        renderer = self.renderer
+        with Progress("Examples", len(self.examples)) as bar:
+            for index, base in enumerate(sorted(self.examples), 1):
+                out = self.pages[base]
+                page = parse_example_page(base, parse_html(self.archive.text(base)))
+                lines = [f"# {page.name or base}", ""]
+                if page.plugins:
+                    lines += [f"Required plugins: {page.plugins}", ""]
+                if page.modified:
+                    lines += [f"Last modified: {page.modified}", ""]
+                if page.download:
+                    lines += [f"Download: <{page.download}>", ""]
+                if page.code:
+                    lines += ["```xojo", *page.code, "```", ""]
+                self.write(out, join(lines))
+                self.example_rows.append((page.name or base, page.plugins, page.modified, out, f"{base}.html"))
+                bar.update(index, f"{index}/{len(self.examples)}")
+
+    # -- topics and plugins --------------------------------------------------
+
+    def convert_topics(self) -> None:
+        renderer = self.renderer
+        for base in sorted(self.topics):
+            topic = self.topics[base]
+            out = self.pages[base]
+            from_dir = out.rsplit("/", 1)[0]
+            lines = [f"# {topic.name}", ""]
+            lines += renderer.blocks(topic.description_nodes, from_dir, level=2)
+            classes = self.topic_classes.get(topic.name, [])
+            globals_ = self.topic_globals.get(topic.name, [])
+            extensions = self.topic_extensions.get(topic.name, [])
+            platforms = ""
+            for family in FAMILIES:
+                rows = [c for c in classes if c[0] == family]
+                if not rows:
+                    continue
+                heading = {"class": "Classes", "control": "Controls", "module": "Modules", "interface": "Interfaces"}[family]
+                lines += ["", f"## {heading} ({len(rows)})", ""]
+                for _, name, path, summary in sorted(rows, key=lambda r: r[1].lower()):
+                    lines.append(f"- [{name}]({relative(path, from_dir)})" + (f": {summary}" if summary else ""))
+                lines.append("")
+            if extensions:
+                lines += ["", f"## Extension methods ({len(extensions)})", ""]
+                for name, path, summary in sorted(extensions, key=lambda r: r[0].lower()):
+                    lines.append(f"- [{name}]({relative(path, from_dir)})" + (f": {summary}" if summary else ""))
+                lines.append("")
+            if globals_:
+                lines += ["", f"## Global methods ({len(globals_)})", ""]
+                for name, path, summary in sorted(globals_, key=lambda r: r[0].lower()):
+                    lines.append(f"- [{name}]({relative(path, from_dir)})" + (f": {summary}" if summary else ""))
+                lines.append("")
+            self.write(out, join(lines))
+            self.topic_rows.append(
+                (topic.name, str(len(classes)), str(len(globals_) + len(extensions)), out, f"{base}.html",
+                 first_sentence(text_of(topic.description_nodes)))
+            )
+
+    def convert_plugins(self) -> None:
+        renderer = self.renderer
+        for base in sorted(self.plugins):
+            plugin = self.plugins[base]
+            out = self.pages[base]
+            from_dir = out.rsplit("/", 1)[0]
+            lines = [f"# {plugin.name}", ""]
+            if plugin.platforms:
+                lines += ["*" + ", ".join(PLATFORM_NAMES[l] for l in "MWLI" if l in plugin.platforms) + "*", ""]
+            for heading, ul in plugin.sections:
+                lines += ["", f"## {heading}", ""]
+                lines += renderer.list_lines(ul, from_dir)
+                lines.append("")
+            if plugin.parts:
+                lines += ["", f"## Parts ({len(plugin.parts)})", ""]
+            for name, source in plugin.parts:
+                part = self.parts.get(source)
+                lines += [f'<a id="{source}"></a>', "", f"### {name}", ""]
+                if part is not None:
+                    safety = "Console safe" if part.console_safe else ("Not console safe" if part.console_safe is False else "")
+                    detail = ", ".join(x for x in (safety, f"{part.entry_points} entry points" if part.entry_points else "") if x)
+                    if detail:
+                        lines += [f"*{detail}*", ""]
+                    for label, target_base in part.entries:
+                        target = renderer.resolver.target(target_base + ".html", from_dir)
+                        lines.append(f"- [{label}]({target})" if target else f"- {label}")
+                    lines.append("")
+            self.write(out, join(lines))
+            self.plugin_rows.append((plugin.name, plugin.platforms, str(len(plugin.parts)), out, f"{base}.html"))
+
+    def convert_release_notes(self) -> None:
+        info = self.archive.notes
+        if info is None:
+            return
+        renderer = self.renderer
+        root = parse_html(decode(self.archive.zip.read(info)))
+        body = root.find("body") or root
+        lines = ["# MBS Xojo Plugins release notes", ""]
+        started = False
+        for node in body.children:
+            if not isinstance(node, Node):
+                continue
+            if node.tag == "a" and node.find("h3") is not None:
+                started = True
+                continue
+            if not started:
+                continue
+            if node.tag == "h3":
+                lines += ["", f"## {squash(text_of(node))}", ""]
+            elif node.tag in ("ul", "ol"):
+                lines += renderer.list_lines(node, "")
+                lines.append("")
+            elif node.tag == "p":
+                lines += renderer.paragraph_lines(node.children, "")
+                lines.append("")
+        self.write("release-notes.md", join(lines))
+
+    # -- output ---------------------------------------------------------------
+
+    def write(self, out: str, text: str) -> None:
+        path = self.dest / out
+        self.expected.add(path)
+        if write_if_changed(path, text):
+            self.written += 1
+
+    def write_indexes(self) -> None:
+        self.class_rows.sort(key=lambda r: (r[0].lower(), r[1]))
+        self.member_rows.sort(key=lambda r: (r[0].lower(), r[10]))
+        tsv(
+            self.dest / "classes.tsv",
+            ("name", "kind", "topic", "plugin", "since", "platforms", "targets", "flags", "replacement",
+             "superclass", "members", "path", "source", "summary"),
+            self.class_rows,
+        )
+        tsv(
+            self.dest / "members.tsv",
+            ("name", "kind", "signature", "topic", "plugin", "since", "platforms", "targets", "flags",
+             "replacement", "path", "source", "summary"),
+            self.member_rows,
+        )
+        tsv(self.dest / "topics.tsv", ("name", "classes", "functions", "path", "source", "summary"), sorted(self.topic_rows))
+        tsv(self.dest / "plugins.tsv", ("name", "platforms", "parts", "path", "source"), sorted(self.plugin_rows))
+        tsv(self.dest / "faq.tsv", ("question", "section", "path", "source"), sorted(self.faq_rows))
+        if self.with_examples:
+            tsv(self.dest / "examples.tsv", ("name", "plugins", "modified", "path", "source"), sorted(self.example_rows))
+        else:
+            (self.dest / "examples.tsv").unlink(missing_ok=True)
+
+
+def escape(text: str) -> str:
+    return squash(text).replace("|", "\\|")
+
+
+def strip_name(rendered: str, name: str) -> str:
+    """The signature after the member name, when the name is plain or a link."""
+    if rendered.startswith(name):
+        return rendered[len(name):].strip()
+    match = re.match(r"\[" + re.escape(name) + r"\]\([^)]*\)", rendered)
+    if match:
+        return rendered[match.end():].strip()
+    return rendered
+
+
+def write_build_state(dest: Path, release: int, examples: bool) -> None:
+    state = {
+        "release": release,
+        "version": version_label(release),
+        "converter": CONVERTER_VERSION,
+        "examples": examples,
+        "built": utc_now(),
+    }
+    (dest / BUILD_STATE_NAME).write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+
+
+def run_build(args: argparse.Namespace) -> int:
+    source = Path(args.source).expanduser()
+    dest = Path(args.dest).expanduser()
+    newest = newest_local(source)
+    if newest is None:
+        print(f"No documentation archive in {source}. Run `sync` first.", file=sys.stderr)
+        return 1
+    number, zip_path = newest
+    examples = not args.no_examples
+    state = read_json(dest / BUILD_STATE_NAME)
+    if (
+        not args.force
+        and state.get("release") == number
+        and state.get("converter") == CONVERTER_VERSION
+        and state.get("examples") == examples
+        and (dest / "classes.tsv").is_file()
+    ):
+        print(f"references/ already holds version {version_label(number)}; nothing to do (use --force to rebuild).")
+        return 0
+    if not archive_is_usable(zip_path):
+        print(f"{zip_path} is not a usable documentation archive. Run `sync --force`.", file=sys.stderr)
+        return 1
+
+    print(f"Building {zip_path.name} (version {version_label(number)}) -> {dest}\n")
+    archive = Archive(zip_path)
+    try:
+        build = Build(archive, dest, number, examples)
+        build.scan()
+        print(
+            f"  {len(build.classes)} class pages, {len(build.owners)} member pages, "
+            f"{len(build.globals) + len(build.unowned)} global pages, {len(build.faqs)} FAQ pages, "
+            f"{len(build.examples)} examples"
+        )
+        build.convert_classes()
+        build.convert_globals()
+        build.convert_faqs()
+        if examples:
+            build.convert_examples()
+        build.convert_topics()
+        build.convert_plugins()
+        build.convert_release_notes()
+        build.write_indexes()
+    except KeyboardInterrupt:
+        print("\nInterrupted.", file=sys.stderr)
+        return 130
+    finally:
+        archive.close()
+
+    pruned = prune_stale(dest, build.expected) if build.classes else 0
+    write_build_state(dest, number, examples)
+    print(f"\nDone. {len(build.class_rows)} classes, {len(build.member_rows)} members.")
+    print(f"  {build.written} files written or updated")
+    if build.missing_blocks:
+        print(f"  {build.missing_blocks} members are listed on a class page but have no description block")
+    if pruned:
+        print(f"  {pruned} stale files pruned")
+    print(f"  {dest / 'classes.tsv'}")
+    print(f"  {dest / 'members.tsv'}")
+    unresolved = build.renderer.resolver.unresolved
+    if unresolved:
+        total = sum(unresolved.values())
+        print(f"\n{total} links had no local page and were rendered as plain text:")
+        for key, count in sorted(unresolved.items(), key=lambda kv: -kv[1])[:8]:
+            print(f"  {count:6}  {key}-*  e.g. {build.renderer.resolver.samples[key]}")
+    if build.renderer.stats:
+        print("\nUnhandled markup (passed through as text):")
+        for key, count in sorted(build.renderer.stats.items(), key=lambda kv: -kv[1])[:10]:
+            print(f"  {count:6}  {key}")
+    return 0
+
+
+# ==========================================================================
+# CLI
+# ==========================================================================
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = DocsParser(
+        prog="mbsdocs.py",
+        description="Download the MBS Xojo Plugins documentation and convert it for agent use.",
+        add_help=False,
+    )
+    parser.add_argument("-h", "--help", action="help", help="show help for a command")
+    sub = parser.add_subparsers(dest="command", metavar="<command>", parser_class=DocsParser)
+
+    sync = sub.add_parser(
+        "sync",
+        add_help=False,
+        help="download the newest documentation archive into assets/",
+        description=(
+            "Download the newest MBS Xojo Plugins documentation archive.\n"
+            "\n"
+            "sync reads the download listing, picks the newest release, and "
+            "downloads its zip when it is newer than the one in assets/. A "
+            "repeat run is one small request. Nothing is extracted: build "
+            "reads the pages from the zip."
+        ),
+    )
+    sync.add_argument(
+        "dest", nargs="?", default=DEFAULT_ASSETS, metavar="PATH",
+        help="where to download (default: assets/monkeybreadsoftware.de/)",
+    )
+    sync.add_argument("--force", action="store_true", help="download the archive even when it is already on disk")
+    sync.add_argument(
+        "--release", type=release_arg, metavar="NNN",
+        help="download a specific release by archive number, e.g. 263 for 26.3, instead of the newest",
+    )
+    sync.add_argument(
+        "--timeout", type=pos_float, default=60.0, metavar="SECONDS",
+        help="per-request timeout (default: 60)",
+    )
+    sync.add_argument("-h", "--help", action="help", help="show this help")
+    sync.command_name = "sync"
+    sync.set_defaults(func=run_sync)
+
+    build = sub.add_parser(
+        "build",
+        add_help=False,
+        help="convert the archive into Markdown and index files in references/",
+        description=(
+            "Build agent-friendly copies of the MBS Xojo Plugins documentation.\n"
+            "\n"
+            "Each class becomes two Markdown files, a small one with the "
+            "description and member tables and a large one with every "
+            "member's detail. Globals, topics, plugins, FAQ entries, and "
+            "example projects each get a file, and the build writes the "
+            "tab-separated indexes."
+        ),
+    )
+    build.add_argument(
+        "dest", nargs="?", default=DEFAULT_REFERENCES, metavar="PATH",
+        help="where to write the output (default: references/documentation/)",
+    )
+    build.add_argument(
+        "--source", default=DEFAULT_ASSETS, metavar="PATH",
+        help="the folder holding the archive (default: assets/monkeybreadsoftware.de/)",
+    )
+    build.add_argument("--force", action="store_true", help="rebuild even when the output is already current")
+    build.add_argument("--no-examples", action="store_true", help="leave out the example project listings")
+    build.add_argument("-h", "--help", action="help", help="show this help")
+    build.command_name = "build"
+    build.set_defaults(func=run_build)
+    return parser
+
+
+def main(argv: list[str]) -> int:
+    parser = build_parser()
+    if not argv:
+        parser.print_help()
+        return 0
+    if argv[0] in DOCS_COMMAND_BLURBS:
+        parser.command_name = argv[0]
+    args = parser.parse_args(argv)
+    if not getattr(args, "command", None):
+        parser.print_help()
+        return 0
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

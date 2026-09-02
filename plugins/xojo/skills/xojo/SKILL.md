@@ -249,6 +249,6 @@ This skill covers the current documented API and everything that Xojo marks depr
 
 - the IDE itself
 - licensing
-- third-party plugins
+- third-party plugins. The MBS Xojo Plugins have their own skill, `xojo-mbs`, which ships beside this one: use it for any identifier that ends in `MBS`.
 
 The build excludes Spanish translations, drafts, and legal pages.

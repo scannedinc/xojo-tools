@@ -9,6 +9,13 @@ does not show how fast any of them is moving. This draws a bar instead:
 Off a terminal there is nothing to redraw, and an agent running this through
 a pipe does not want thousands of lines of bar, so the same update() call
 falls back to one terse line every few percent.
+
+IDENTICAL COPIES -- MAINTAIN TOGETHER. The xojo and xojo-mbs skills each
+carry this module, and xojo-tools' pre-commit hook enforces that the two
+stay identical. Apply every edit to both:
+
+    plugins/xojo/skills/xojo/scripts/progress.py
+    plugins/xojo/skills/xojo-mbs/scripts/progress.py
 """
 
 from __future__ import annotations

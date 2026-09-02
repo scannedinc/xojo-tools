@@ -13,6 +13,7 @@ repository at:
     plugins/xojo/skills/xojo/scripts/helptext.py
     plugins/xojo/skills/xojo-lint/scripts/helptext.py
     plugins/xojo/skills/xojo-ide/scripts/xojoctl/helptext.py
+    plugins/xojo/skills/xojo-mbs/scripts/helptext.py
 
 Further copies exist in other repositories. Apply every edit to every copy;
 xojo-tools' pre-commit hook enforces identity within that repository. Keep
