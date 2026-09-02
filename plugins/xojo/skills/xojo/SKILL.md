@@ -36,11 +36,11 @@ This skill is a local copy of <https://documentation.xojo.com>, converted to Mar
 The documentation is generated, not committed, so a fresh install has no `references/documentation/` folder. Before the first lookup, and about once a week after that, run this from the skill root:
 
 ```sh
-find assets/documentation.xojo.com/sync-state.json -mtime -7 2>/dev/null | grep -q . \
-  || (python3 scripts/docs.py sync && python3 scripts/docs.py build)
+(find assets/documentation.xojo.com/sync-state.json -mtime -7 2>/dev/null | grep -q . \
+  || python3 scripts/docs.py sync); python3 scripts/docs.py build
 ```
 
-The `find` test passes when the last successful sync is less than a week old, and then nothing runs. Otherwise `sync` downloads the documentation archive, or answers with a cheap no-op when the archive has not changed, and `build` converts the mirror. If the network is unavailable and `references/documentation/` exists, continue with the local copy and tell the user it may be stale.
+The `find` test passes when the last successful sync is less than a week old, and then `sync` is skipped. Otherwise `sync` downloads the documentation archive, or answers with a cheap no-op when the archive has not changed. `build` always runs: it converts the mirror, or does nothing when the output is already current, so an interrupted or failed build is finished on the next run. If the network is unavailable and `references/documentation/` exists, continue with the local copy and tell the user it may be stale.
 
 ## Start here
 
