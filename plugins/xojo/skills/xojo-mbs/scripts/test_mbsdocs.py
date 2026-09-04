@@ -293,7 +293,24 @@ class ArchiveTests(unittest.TestCase):
     def test_truncated_archive_is_refused(self):
         path = make_archive(self.dir)
         with mock.patch.object(mbsdocs, "MIN_PAGES", 1000):
-            self.assertIn("pages inside", mbsdocs.archive_problem(path))
+            self.assertIn("pages in its largest folder", mbsdocs.archive_problem(path))
+
+    def test_page_folder_is_found_by_size_not_name(self):
+        path = self.dir / "MBS-Xojo-Plugins-docs263.zip"
+        with zipfile.ZipFile(path, "w") as zf:
+            # A decoy folder with its own index.html, then the real pages elsewhere.
+            zf.writestr("docs/site/index.html", "<p>decoy</p>")
+            zf.writestr("docs/site/about.html", "<p>decoy</p>")
+            for name, html in PAGES.items():
+                zf.writestr("docs/renamed/pages/" + name, html.encode("mac_roman", "replace"))
+            zf.writestr("docs/deep/" + mbsdocs.RELEASE_NOTES, "<p>deep</p>")
+            zf.writestr("docs/" + mbsdocs.RELEASE_NOTES, NOTES_PAGE)
+        self.assertEqual(mbsdocs.archive_problem(path), "")
+        archive = mbsdocs.Archive(path)
+        self.assertEqual(archive.folder, "docs/renamed/pages")
+        self.assertEqual(len(archive.pages), len(PAGES))
+        self.assertEqual(archive.notes.filename, "docs/" + mbsdocs.RELEASE_NOTES)
+        archive.close()
 
     def test_unsafe_entry_name_is_refused(self):
         path = make_archive(self.dir)

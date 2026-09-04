@@ -80,6 +80,8 @@ USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0 Safari/605.1.15"
 )
 DOWNLOAD_RETRIES = 3
+# Where the pages have sat in every archive so far. Nothing relies on the
+# name: build uses whichever folder of the zip holds the most pages.
 HTML_FOLDER = "HTML files/files/"
 RELEASE_NOTES = "Release Notes.html"
 # A real release holds over twelve thousand pages; fewer means a truncated zip.
@@ -184,6 +186,25 @@ def unsafe_name(name: str) -> bool:
     return name.startswith("/") or "\\" in name or ".." in name.split("/")
 
 
+def page_folder(names: list[str]) -> tuple[str, int]:
+    """The zip directory holding the most .html entries, and how many: ('', 0) when none."""
+    counts: dict[str, int] = {}
+    for name in names:
+        folder, _, base = name.rpartition("/")
+        if base.lower().endswith(".html"):
+            counts[folder] = counts.get(folder, 0) + 1
+    if not counts:
+        return "", 0
+    folder = max(counts, key=lambda f: (counts[f], f))
+    return folder, counts[folder]
+
+
+def notes_entry(names: list[str]) -> str:
+    """The shallowest entry named like the release notes, or ''."""
+    found = [name for name in names if name.rpartition("/")[2] == RELEASE_NOTES]
+    return min(found, key=lambda n: (n.count("/"), n)) if found else ""
+
+
 def archive_problem(path: Path) -> str:
     """Why the zip is not a usable documentation archive, or '' when it is."""
     try:
@@ -191,11 +212,9 @@ def archive_problem(path: Path) -> str:
             names = zf.namelist()
             if any(unsafe_name(name) for name in names):
                 return "an entry name would escape the output folder"
-            pages = sum(1 for name in names if HTML_FOLDER in name and name.lower().endswith(".html"))
-            if not any(name.endswith(HTML_FOLDER + "index.html") for name in names):
-                return f"no {HTML_FOLDER}index.html inside"
+            folder, pages = page_folder(names)
             if pages < MIN_PAGES:
-                return f"only {pages} pages inside; a release has thousands"
+                return f"only {pages} pages in its largest folder; a release has thousands"
             return "" if zf.testzip() is None else "a damaged entry"
     except (zipfile.BadZipFile, OSError) as exc:
         return f"not a zip file ({exc})"
@@ -456,6 +475,9 @@ class Archive:
         self.zip = zipfile.ZipFile(path)
         self.pages: dict[str, zipfile.ZipInfo] = {}
         self.notes: zipfile.ZipInfo | None = None
+        names = self.zip.namelist()
+        self.folder, _ = page_folder(names)
+        notes = notes_entry(names)
         for info in self.zip.infolist():
             name = info.filename
             if name.endswith("/"):
@@ -463,9 +485,9 @@ class Archive:
             if unsafe_name(name):
                 raise ValueError(f"unsafe path in archive: {name}")
             folder, _, base = name.rpartition("/")
-            if folder.endswith(HTML_FOLDER.rstrip("/")) and base.lower().endswith(".html"):
+            if folder == self.folder and base.lower().endswith(".html"):
                 self.pages[base[:-5].lower()] = info
-            elif base == RELEASE_NOTES and folder.count("/") == 0:
+            elif name == notes:
                 self.notes = info
 
     def read(self, base: str) -> bytes:
