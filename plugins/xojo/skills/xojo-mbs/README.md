@@ -46,6 +46,7 @@ Exit codes: `0` current, `1` the listing or the download failed, `130` interrupt
 | `--source PATH` | The folder holding the archive. Default: `assets/monkeybreadsoftware.de/` |
 | `--force` | Rebuild even when the output is already current |
 | `--no-examples` | Leave out the example project listings |
+| `--jobs N` | Convert the classes and examples in `N` processes. Default: one per CPU. `1` converts them one after another, which is also what happens where processes cannot be forked (Windows) |
 
 ## The indexes
 

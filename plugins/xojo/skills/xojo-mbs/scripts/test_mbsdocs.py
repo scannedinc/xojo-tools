@@ -27,7 +27,9 @@ import argparse
 import contextlib
 import io
 import json
+import multiprocessing
 import pathlib
+import re
 import shutil
 import tempfile
 import unittest
@@ -204,6 +206,7 @@ PAGES = {
     "pluginpart-abaddressbook.html": PART_PAGE,
     "faq-apiclientnotsupported.html": FAQ_PAGE,
     "example-maccocoa-addressbook-groupsforaccountstest.html": EXAMPLE_PAGE,
+    "example-maccocoa-addressbook-second.html": EXAMPLE_PAGE.replace("GroupsForAccounts Test", "Second"),
     "classes-unsafe.html": UNSAFE_PAGE,
     "class-nsundomanagermbs.html": UNDO_CLASS_PAGE,
     "cocoatext-nsundomanagermbs-property.html": UNDO_PROPERTY_PAGE,
@@ -523,7 +526,7 @@ class BuildTests(unittest.TestCase):
         allow_small_archives(self)
 
     def build(self, **overrides):
-        args = argparse.Namespace(source=self.assets, dest=self.dest, force=False, no_examples=False)
+        args = argparse.Namespace(source=self.assets, dest=self.dest, force=False, no_examples=False, jobs=1)
         for key, value in overrides.items():
             setattr(args, key, value)
         out = io.StringIO()
@@ -627,6 +630,26 @@ class BuildTests(unittest.TestCase):
         self.assertIn("## 26.3 - 21st July 2026", notes)
         self.assertIn("- Added [ABAccountMBS](classes/abaccountmbs.md) class.", notes)
         self.assertIn("- Fixed a bug in NowhereMBS.", notes)
+
+    @unittest.skipUnless("fork" in multiprocessing.get_all_start_methods(), "worker processes need fork")
+    def test_parallel_build_matches_the_sequential_one(self):
+        code, out = self.build()
+        self.assertEqual(code, 0, out)
+        written = re.search(r"(\d+) files written", out).group(1)
+        sequential = {p.relative_to(self.dest): p.read_text(encoding="utf-8") for p in self.dest.rglob("*") if p.is_file()}
+        shutil.rmtree(self.dest)
+        code, out = self.build(jobs=2)
+        self.assertEqual(code, 0, out)
+        self.assertIn("Done. 2 classes, 10 members.", out)
+        self.assertIn(f"{written} files written or updated", out)
+        parallel = {p.relative_to(self.dest): p.read_text(encoding="utf-8") for p in self.dest.rglob("*") if p.is_file()}
+        self.assertEqual(sorted(parallel), sorted(sequential))
+        for name in sequential:
+            if name.name != mbsdocs.BUILD_STATE_NAME:
+                self.assertEqual(parallel[name], sequential[name], name)
+        # A rebuild over identical output writes nothing, in either mode.
+        code, out = self.build(jobs=2, force=True)
+        self.assertIn("0 files written or updated", out)
 
     def test_repeat_build_is_a_no_op_and_force_rebuilds(self):
         self.build()

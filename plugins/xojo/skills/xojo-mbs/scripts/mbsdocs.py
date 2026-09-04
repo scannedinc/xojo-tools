@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import multiprocessing
 import os
 import posixpath
 import re
@@ -128,6 +129,12 @@ def pos_float(value: str) -> float:
     if not 0 < number <= SECONDS_MAX:  # False for nan, on purpose
         raise argparse.ArgumentTypeError("must be greater than zero, at most %d" % SECONDS_MAX)
     return number
+
+
+def pos_int(value: str) -> int:
+    if not value.strip().isdigit() or int(value) < 1:
+        raise argparse.ArgumentTypeError("must be a whole number of 1 or more")
+    return int(value)
 
 
 def release_arg(value: str) -> int:
@@ -508,11 +515,16 @@ class Archive:
 
 
 class Build:
-    def __init__(self, archive: Archive, dest: Path, release: int, examples: bool):
+    def __init__(self, archive: Archive, dest: Path, release: int, examples: bool, jobs: int = 1):
         self.archive = archive
         self.dest = dest
         self.release = release
         self.with_examples = examples
+        self.jobs = jobs
+        # In a worker process: write() also records each file, so the parent
+        # can account for it (see _take and _merge).
+        self.capturing = False
+        self.files: list[tuple[str, bool]] = []
         self.classes: dict[str, ClassPage] = {}
         self.const_pages: dict[str, list[ConstRow]] = {}
         self.topics: dict[str, object] = {}
@@ -632,11 +644,72 @@ class Build:
     # -- pass 2: classes with their members ---------------------------------
 
     def convert_classes(self) -> None:
-        with Progress("Classes", len(self.classes)) as bar:
-            for index, base in enumerate(sorted(self.classes), 1):
-                page = self.classes[base]
-                self.convert_class(page)
-                bar.update(index, f"{index}/{len(self.classes)}")
+        self.run_jobs("Classes", [("class", base) for base in sorted(self.classes)])
+
+    # -- parallel conversion --------------------------------------------------
+    #
+    # A class or an example depends only on the state scan() built, so worker
+    # processes convert them side by side. The workers are forked copies of
+    # this object; each writes its files itself and sends back what it
+    # accumulated, which the parent merges in order.
+
+    ACCUMULATORS = ("member_rows", "class_rows", "example_rows", "missing_blocks", "deprecated", "blank_plugins")
+
+    def run_jobs(self, label: str, jobs: list[tuple[str, str]]) -> None:
+        with Progress(label, len(jobs)) as bar:
+            if self.jobs > 1 and len(jobs) > 1 and "fork" in multiprocessing.get_all_start_methods():
+                global _WORKER
+                _WORKER = self
+                workers = min(self.jobs, len(jobs))
+                with multiprocessing.get_context("fork").Pool(workers, initializer=_worker_init) as pool:
+                    results = pool.imap(_convert_job, jobs, chunksize=4)
+                    for index, taken in enumerate(results, 1):
+                        self._merge(taken)
+                        bar.update(index, f"{index}/{len(jobs)}")
+                _WORKER = None
+            else:
+                for index, job in enumerate(jobs, 1):
+                    self._convert(job)
+                    bar.update(index, f"{index}/{len(jobs)}")
+
+    def _convert(self, job: tuple[str, str]) -> None:
+        kind, base = job
+        if kind == "class":
+            self.convert_class(self.classes[base])
+        else:
+            self.convert_example(base)
+
+    def _take(self) -> dict:
+        """Hand over everything accumulated since the last call, and start afresh."""
+        renderer = self.renderer
+        taken = {name: getattr(self, name) for name in self.ACCUMULATORS}
+        for name in self.ACCUMULATORS:
+            setattr(self, name, type(taken[name])())
+        for name in ("topic_classes", "topic_extensions", "files"):
+            taken[name] = getattr(self, name)
+            setattr(self, name, type(taken[name])())
+        taken["stats"], renderer.stats = renderer.stats, {}
+        taken["unresolved"], renderer.resolver.unresolved = renderer.resolver.unresolved, {}
+        taken["samples"], renderer.resolver.samples = renderer.resolver.samples, {}
+        return taken
+
+    def _merge(self, taken: dict) -> None:
+        renderer = self.renderer
+        for name in self.ACCUMULATORS:
+            setattr(self, name, getattr(self, name) + taken[name])
+        for name in ("topic_classes", "topic_extensions"):
+            mine = getattr(self, name)
+            for key, rows in taken[name].items():
+                mine.setdefault(key, []).extend(rows)
+        for key, count in taken["stats"].items():
+            renderer.stats[key] = renderer.stats.get(key, 0) + count
+        for key, count in taken["unresolved"].items():
+            renderer.resolver.unresolved[key] = renderer.resolver.unresolved.get(key, 0) + count
+        for key, sample in taken["samples"].items():
+            renderer.resolver.samples.setdefault(key, sample)
+        for out, changed in taken["files"]:
+            self.expected.add(self.dest / out)
+            self.written += changed
 
     def convert_class(self, page: ClassPage) -> None:
         out = self.pages[page.source]
@@ -918,26 +991,26 @@ class Build:
                 bar.update(index, f"{index}/{len(self.faqs)}")
 
     def convert_examples(self) -> None:
-        with Progress("Examples", len(self.examples)) as bar:
-            for index, base in enumerate(sorted(self.examples), 1):
-                out = self.pages[base]
-                page = parse_example_page(base, parse_html(self.archive.text(base)))
-                lines = frontmatter([
-                    ("name", page.name or base), ("kind", "example"), ("plugins", page.plugins),
-                    ("modified", page.modified), ("source", f"{base}.html"), ("url", self.public_url(base)),
-                ])
-                lines += [f"# {page.name or base}", ""]
-                if page.plugins:
-                    lines += [f"Required plugins: {page.plugins}", ""]
-                if page.modified:
-                    lines += [f"Last modified: {page.modified}", ""]
-                if page.download:
-                    lines += [f"Download: <{page.download}>", ""]
-                if page.code:
-                    lines += ["```xojo", *page.code, "```", ""]
-                self.write(out, join(lines))
-                self.example_rows.append((page.name or base, page.plugins, page.modified, out, f"{base}.html"))
-                bar.update(index, f"{index}/{len(self.examples)}")
+        self.run_jobs("Examples", [("example", base) for base in sorted(self.examples)])
+
+    def convert_example(self, base: str) -> None:
+        out = self.pages[base]
+        page = parse_example_page(base, parse_html(self.archive.text(base)))
+        lines = frontmatter([
+            ("name", page.name or base), ("kind", "example"), ("plugins", page.plugins),
+            ("modified", page.modified), ("source", f"{base}.html"), ("url", self.public_url(base)),
+        ])
+        lines += [f"# {page.name or base}", ""]
+        if page.plugins:
+            lines += [f"Required plugins: {page.plugins}", ""]
+        if page.modified:
+            lines += [f"Last modified: {page.modified}", ""]
+        if page.download:
+            lines += [f"Download: <{page.download}>", ""]
+        if page.code:
+            lines += ["```xojo", *page.code, "```", ""]
+        self.write(out, join(lines))
+        self.example_rows.append((page.name or base, page.plugins, page.modified, out, f"{base}.html"))
 
     # -- topics and plugins --------------------------------------------------
 
@@ -1051,9 +1124,12 @@ class Build:
 
     def write(self, out: str, text: str) -> None:
         path = self.dest / out
+        changed = write_if_changed(path, text)
+        if self.capturing:
+            self.files.append((out, changed))
+            return
         self.expected.add(path)
-        if write_if_changed(path, text):
-            self.written += 1
+        self.written += changed
 
     def write_indexes(self) -> None:
         self.class_rows.sort(key=lambda r: (r[0].lower(), r[1]))
@@ -1087,6 +1163,27 @@ def strip_name(rendered: str, name: str) -> str:
     if match:
         return rendered[match.end():].strip()
     return rendered
+
+
+_WORKER: Build | None = None
+
+
+def _worker_init() -> None:
+    """Runs in each forked worker: the build is inherited, the zip is reopened.
+
+    The inherited zip handle shares its file offset with the parent, and
+    reads seek, so every process needs a handle of its own.
+    """
+    _WORKER.archive = Archive(_WORKER.archive.path)
+    _WORKER.capturing = True
+    # Whatever the parent had merged before forking is its own; the worker
+    # reports only what it converts.
+    _WORKER._take()
+
+
+def _convert_job(job: tuple[str, str]) -> dict:
+    _WORKER._convert(job)
+    return _WORKER._take()
 
 
 def write_build_state(dest: Path, release: int, examples: bool) -> None:
@@ -1126,7 +1223,7 @@ def run_build(args: argparse.Namespace) -> int:
     print(f"Building {zip_path.name} (version {version_label(number)}) -> {dest}\n")
     archive = Archive(zip_path)
     try:
-        build = Build(archive, dest, number, examples)
+        build = Build(archive, dest, number, examples, jobs=args.jobs)
         build.scan()
         print(
             f"  {len(build.classes)} class pages, {len(build.owners)} member pages, "
@@ -1257,6 +1354,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     build.add_argument("--force", action="store_true", help="rebuild even when the output is already current")
     build.add_argument("--no-examples", action="store_true", help="leave out the example project listings")
+    build.add_argument(
+        "--jobs", type=pos_int, default=os.cpu_count() or 1, metavar="N",
+        help="convert classes and examples in N processes (default: one per CPU); 1 converts them in turn",
+    )
     build.add_argument("-h", "--help", action="help", help="show this help")
     build.command_name = "build"
     build.set_defaults(func=run_build)
