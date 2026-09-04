@@ -54,7 +54,7 @@ The documentation is generated, not committed, so a fresh install has no `refere
   || python3 scripts/mbsdocs.py sync); python3 scripts/mbsdocs.py build
 ```
 
-The `find` test passes when the last successful check is less than a week old, and then `sync` is skipped. Otherwise `sync` reads the publisher's download listing and downloads the newest documentation archive only when it is newer than the one on disk. `build` always runs: it converts the archive, or does nothing when the output is already current, so an interrupted or failed build is finished on the next run. If the network is unavailable and `references/documentation/` exists, continue with the local copy and tell the user it may be stale. `references/documentation/build-state.json` records which plugin version the copy describes.
+The `find` test passes when the last check is less than a week old, and then `sync` is skipped. A check counts when the newest archive is on disk, and also when a newer one was downloaded but unusable while an older archive still serves; a fresh install with no archive retries on every run. Otherwise `sync` reads the publisher's download listing and downloads the newest documentation archive only when it is newer than the one on disk. `build` always runs: it converts the archive, or does nothing when the output is already current, so an interrupted or failed build is finished on the next run. If the network is unavailable and `references/documentation/` exists, continue with the local copy and tell the user it may be stale. `references/documentation/build-state.json` records which plugin version the copy describes.
 
 ## Start here
 

@@ -232,13 +232,16 @@ def read_json(path: Path) -> dict:
         return {}
 
 
-def write_sync_state(root: Path, number: int, filename: str) -> None:
+def write_sync_state(root: Path, number: int, filename: str, rejected: str = "") -> None:
+    """Record the check; `rejected` names a newer archive that was unusable."""
     state = {
         "checked": utc_now(),
         "release": number,
         "version": version_label(number),
         "file": filename,
     }
+    if rejected:
+        state["rejected"] = rejected
     (root / SYNC_STATE_NAME).write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
 
 
@@ -346,6 +349,10 @@ def run_sync(args: argparse.Namespace) -> int:
         if problem:
             target.unlink(missing_ok=True)
             print(f"{filename} is not a usable documentation archive ({problem}); deleted.", file=sys.stderr)
+            if current and current[1] != target and archive_is_usable(current[1]):
+                # The old archive still serves; the weekly check retries in a week.
+                write_sync_state(root, current[0], current[1].name, rejected=filename)
+                print(f"Keeping {current[1].name}; the next weekly check will try again.", file=sys.stderr)
             return 1
     for _, other in local_archives(root):
         if other != target:

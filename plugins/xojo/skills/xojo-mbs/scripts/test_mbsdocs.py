@@ -9,7 +9,8 @@ What they pin:
 - page basenames classify into the families the build converts or skips
 - archive validation rejects a zip without the documentation folder
 - sync-state.json is rewritten on every successful check, so the weekly
-  sync gate in SKILL.md sees a fresh file even when nothing changed
+  sync gate in SKILL.md sees a fresh file even when nothing changed; a
+  rejected download also stamps it when an older archive still serves
 - sync keeps a usable newer local archive, replaces an unusable one, and
   never re-downloads a pinned release that is already on disk
 - a failed download leaves no .part file behind, and a disk error is
@@ -395,6 +396,38 @@ class ArchiveTests(unittest.TestCase):
         download.assert_not_called()
         self.assertEqual(self.state()["release"], 263)
         self.assertFalse((self.dir / "MBS-Xojo-Plugins-docs264.zip").exists())
+
+    def test_rejected_download_waits_a_week_when_an_archive_remains(self):
+        make_archive(self.dir, 262)
+
+        def fake_download(session, url, target, timeout):
+            target.write_bytes(b"not a zip")
+
+        args = argparse.Namespace(dest=self.dir, force=False, release=None, timeout=1.0)
+        out = io.StringIO()
+        with mock.patch.object(mbsdocs, "fetch_listing", return_value=LISTING):
+            with mock.patch.object(mbsdocs, "download_archive", side_effect=fake_download):
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                    code = mbsdocs.run_sync(args)
+        self.assertEqual(code, 1)
+        self.assertIn("not a usable documentation archive", out.getvalue())
+        self.assertFalse((self.dir / "MBS-Xojo-Plugins-docs263.zip").exists())
+        self.assertTrue((self.dir / "MBS-Xojo-Plugins-docs262.zip").exists())
+        state = self.state()
+        self.assertEqual(state["release"], 262)
+        self.assertEqual(state["rejected"], "MBS-Xojo-Plugins-docs263.zip")
+
+    def test_rejected_download_on_a_fresh_install_is_not_recorded(self):
+        def fake_download(session, url, target, timeout):
+            target.write_bytes(b"not a zip")
+
+        args = argparse.Namespace(dest=self.dir, force=False, release=None, timeout=1.0)
+        with mock.patch.object(mbsdocs, "fetch_listing", return_value=LISTING):
+            with mock.patch.object(mbsdocs, "download_archive", side_effect=fake_download):
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    code = mbsdocs.run_sync(args)
+        self.assertEqual(code, 1)
+        self.assertFalse((self.dir / mbsdocs.SYNC_STATE_NAME).exists())
 
     def test_sync_pinned_release_on_disk_is_not_downloaded_again(self):
         make_archive(self.dir, 262)
