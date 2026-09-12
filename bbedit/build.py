@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Generate Xojo.plist, a BBEdit codeless language module for Xojo.
+"""Generate the BBEdit codeless language modules for Xojo.
+
+Xojo.plist covers the files that carry Xojo source or the shared tagged-text
+grammar. XojoProject.plist covers the Key=Value project manifest, whose
+keys and item kinds are curated here from the format reference in the xojo
+skill and from manifests the IDE has written.
 
 The language keywords are curated here. The data types, global functions,
 compiler constants, and class, module and interface names come from the
@@ -28,6 +33,7 @@ from xml.sax.saxutils import escape
 ROOT = Path(__file__).resolve().parent.parent
 INDEX = ROOT / "plugins/xojo/skills/xojo/references/documentation/classes.tsv"
 OUTPUT = Path(__file__).resolve().parent / "Xojo.plist"
+PROJECT_OUTPUT = Path(__file__).resolve().parent / "XojoProject.plist"
 
 DISPLAY_NAME = "Xojo"
 LANGUAGE_CODE = "Xojo"
@@ -68,6 +74,53 @@ KEYWORDS = """
 # Compiler directives and the region tags of the project text format. The
 # identifier character class includes "#" so these are matched whole.
 PREPROCESSOR = ["#If", "#ElseIf", "#Else", "#EndIf", "#Pragma", "#tag"]
+
+# The project manifest is a separate language: Key=Value lines, no code, no
+# comments, and unquoted values. The current spelling and the legacy Real
+# Studio spelling of the manifest share the grammar.
+PROJECT_DISPLAY_NAME = "Xojo Project"
+PROJECT_LANGUAGE_CODE = "XoPr"
+PROJECT_EXTENSIONS = ["xojo_project", "rbvcp"]
+
+# The header keys and the settings keys of the manifest.
+PROJECT_KEYS = """
+    Type RBProjectVersion MinIDEVersion OrigIDEVersion
+    AppCategory AppIcon AppMenuBar AppSpecificPassword
+    AutoIncrementVersionInformation BuildFlags BuildForAppStore
+    BuildForPlayStore BuildLanguage Capabilities CopyRedistNextToWindowsEXE
+    DarkMode DebuggerCommandLine DebugLanguage DefaultEncoding DefaultLayout
+    DefaultMobileTabletScreen DefaultMobileView DefaultScreen
+    DefaultTabletLayout DefaultTabletScreen DefaultWindow EnvironmentVariables
+    GenerateGlobalUsingClauses HiDPI IncludePDB InfoVersion iOSMinimumVersion
+    iOSName iOSProvisioningProfile iOSUICompatibilityMode IsWebProject
+    KeyStoreFile LinuxBuildArchitecture LinuxNormalizeControlSizes
+    LinuxX86Name LongVersion MacBuildArchitecture MacCarbonMachName MacCreator
+    MacOSMinimumVersion MacUICompatibilityMode MajorVersion ManifestGlobals
+    ManifestMetadata ManifestPermissions MDI MDICaption MinorVersion
+    MinSdkVersion MobileName MobileThemeAccentColor MobileThemeColorName
+    MobileThemePrimaryColor MobileThemeStatusBarColor NativeWinUISizes
+    NonRelease OptimizationLevel OSXBundleID PlistEntries PrivacyManifest
+    ProjectDependencies Region Release ShortVersion SubVersion
+    TargetSdkVersion UseBuildsFolder UseGDIPlus UseLLVM UseWebView2
+    WebDebugPort WebDisconnectMessage WebHostingAppName WebHostingDomain
+    WebHostingIdentifier WebHTMLHeader WebLaunchBrowser WebLaunchString
+    WebLivePort WebProtocol WebSecurePort WinCompanyName
+    WindowsBuildArchitecture WindowsName WindowsRunAs WindowsVersions
+    WinFileDescription WinInternalName WinProductName WinUIFramework
+""".split()
+
+# The kinds of a project item row, including the legacy spellings, plus the
+# boolean values, so that True and False stand out among the values.
+PROJECT_KINDS = """
+    AppIcons AppleScript BuildSteps Class ColorAsset DesktopToolbar
+    DesktopWindow FileTypeSet Folder Interface iOSContainerControl
+    iOSLaunchScreen iOSLayout iOSScreen iOSView LaunchImages Library MenuBar
+    MobileContainer MobileScreen Module Movie MultiImage MySQLConnection
+    NotificationCenter ODBCConnection Picture Plist PostgreSQLConnection
+    RawData Report Sound SQLiteLocalConnection Toolbar WebContainer
+    WebSession WebStyle WebView Window Worker
+    True False
+""".split()
 
 # Names the index lists as global methods but which are not callable names.
 NOT_FUNCTIONS = {"Line Continuation", "Screen Method", "Window Method"}
@@ -230,6 +283,23 @@ SKIP_PATTERN = r"""
 )
 """
 
+# A project item row: Kind=Name;RelativePath;&hID;&hParentID;Boolean. The
+# shape, not a list of kinds, decides, so a new kind still navigates. The
+# name keeps its spaces and slashes. A CR-only manifest is scanned line by
+# line as well, hence the classes that exclude both line-ending characters.
+PROJECT_FUNCTION_PATTERN = r"""
+(?xi:
+    (?P<function>
+        ^[A-Za-z0-9_]+=
+        (?P<function_name>[^;\r\n]+)
+        ;[^;\r\n]*
+        ;&h[0-9a-f]+
+        ;&h[0-9a-f]+
+        ;(?:true|false)[ \t]*$
+    )
+)
+"""
+
 
 def cdata(pattern):
     return f"<string><![CDATA[{pattern.strip()}\n]]></string>"
@@ -328,6 +398,73 @@ def render(types, functions, constants, classes):
 """
 
 
+def render_project():
+    keys, kinds = dedupe(PROJECT_KEYS, PROJECT_KINDS)
+    return f"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<!-- Generated by bbedit/build.py in https://github.com/scannedinc/xojo-tools. Edit the script, not this file. -->
+<dict>
+	<key>BBEditDocumentType</key>
+	<string>CodelessLanguageModule</string>
+	<key>com.barebones.DocumentType</key>
+	<string>CodelessLanguageModule</string>
+	<key>BBLMLanguageDisplayName</key>
+	<string>{PROJECT_DISPLAY_NAME}</string>
+	<key>BBLMLanguageCode</key>
+	<string>{PROJECT_LANGUAGE_CODE}</string>
+	<key>BBLMFilenameExtensions</key>
+	<array>
+{string_array(PROJECT_EXTENSIONS)}
+	</array>
+	<key>BBLMPreferredFilenameExtension</key>
+	<string>{PROJECT_EXTENSIONS[0]}</string>
+	<key>BBLMColorsSyntax</key>
+	<true/>
+	<key>BBLMIsCaseSensitive</key>
+	<false/>
+	<key>BBLMScansFunctions</key>
+	<true/>
+	<key>BBLMSupportsTextCompletion</key>
+	<true/>
+	<key>BBLMCanSpellCheckCodeRuns</key>
+	<false/>
+	<key>BBLMNonSpellableRunKinds</key>
+	<array>
+		<string>com.barebones.bblm.code</string>
+		<string>com.barebones.bblm.number</string>
+		<string>com.barebones.bblm.keyword</string>
+		<string>com.barebones.bblm.predefined-symbol</string>
+	</array>
+	<key>BBLMCompletableRunKinds</key>
+	<array>
+		<string>com.barebones.bblm.code</string>
+		<string>com.barebones.bblm.keyword</string>
+		<string>com.barebones.bblm.predefined-symbol</string>
+	</array>
+	<key>BBLMNonCompletableRunKinds</key>
+	<array>
+		<string>com.barebones.bblm.number</string>
+	</array>
+	<key>BBLMKeywords</key>
+	<array>
+{keyword_group("com.barebones.bblm.keyword", keys)}
+{keyword_group("com.barebones.bblm.predefined-symbol", kinds)}
+	</array>
+	<key>Language Features</key>
+	<dict>
+		<key>Identifier and Keyword Character Class</key>
+		<string>A-Za-z0-9_</string>
+		<key>Number Pattern</key>
+		{cdata(NUMBER_PATTERN)}
+		<key>Function Pattern</key>
+		{cdata(PROJECT_FUNCTION_PATTERN)}
+	</dict>
+</dict>
+</plist>
+"""
+
+
 def main():
     types, functions, constants, classes = collect(read_index())
     OUTPUT.write_text(render(types, functions, constants, classes), encoding="utf-8")
@@ -335,6 +472,11 @@ def main():
         f"wrote {OUTPUT.relative_to(ROOT)}: {len(KEYWORDS)} keywords, "
         f"{len(types)} types, {len(functions)} functions, "
         f"{len(constants)} constants, {len(classes)} classes"
+    )
+    PROJECT_OUTPUT.write_text(render_project(), encoding="utf-8")
+    print(
+        f"wrote {PROJECT_OUTPUT.relative_to(ROOT)}: {len(PROJECT_KEYS)} keys, "
+        f"{len(PROJECT_KINDS)} kinds"
     )
 
 
