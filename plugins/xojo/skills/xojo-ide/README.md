@@ -90,7 +90,20 @@ xojoctl close --save
 
 `close --discard` throws away unsaved changes. Typing `--discard` is the confirmation, like the `-f` in `rm -f`; the tool never prompts.
 
-`xojoctl reload --discard` re-reads the front project from disk. On Xojo 2026r3 or later it runs the new Reload Project command, described in that release's notes and not yet tested against a shipped 2026r3. On an older IDE it closes the project without saving and reopens it, which lands in the same place; the JSON result names which mechanism ran. `--item NAME` reloads one project item and needs 2026r3. A reload discards unsaved changes like a revert, so it takes the same `--discard`.
+`xojoctl reload --discard` re-reads the front project from disk. Pass `--file PATH` once for each file you edited, and on Xojo 2026r3 or later only those project items are reloaded, through 2026r3's `ReloadProjectItem`. `--item NAME` names an item directly, by its dotted Navigator path (`Utils.Customer`) or bare name.
+
+Some cases make `reload` reload the whole project instead:
+
+- **An XML external.** Any target is an external item in XML format, which `ReloadProjectItem` cannot reload.
+- **An edited manifest.** The `.xojo_project` itself is among the files.
+- **A no-target reload on 2026r3.** A plain `reload --discard` runs Reload Project.
+- **An older IDE.** Before 2026r3 it closes the project without saving and reopens it. When the project is the only one open, it holds a placeholder project open across that, since the IDE on Windows quits when its last project closes.
+
+The JSON result names which mechanism ran. A reload discards unsaved changes like a revert, so it takes the same `--discard`.
+
+```sh
+xojoctl reload --discard --file Utils/Customer.xojo_code --file wnMain.xojo_window
+```
 
 ### Analyze the project
 
@@ -161,7 +174,7 @@ The full JSON schema is in [JSON output](references/json-output.md).
 | `open` | Open a project |
 | `save` | Save the front project without a prompt |
 | `close` | Close the front project |
-| `reload` | Reload the front project from disk (falls back to a close-and-reopen before Xojo 2026r3) |
+| `reload` | Reload edited items (`--file`, Xojo 2026r3+) or the whole front project from disk |
 | `analyze` | Run Analyze Project and report errors and warnings |
 | `build` | Build for one or more targets |
 | `run` | Run the project in the IDE debugger |

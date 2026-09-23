@@ -28,6 +28,7 @@ The suite covers framing (partial reads, several messages per `recv`, size caps)
 | `classify.py` | Turning a reply into a verdict |
 | `client.py` | The exchange loop, tag correlation, and reply ceilings |
 | `scripts.py` | Every IDE Script this tool sends, and why each is written that way |
+| `manifest.py` | Reading a `.xojo_project` manifest: which project item a file on disk is |
 | `targets.py` | The transcribed `BuildApp` table |
 | `diagnostics.py` | Flattening the IDE's shapes into the documented JSON |
 | `render.py` | Terminal output and sanitising |

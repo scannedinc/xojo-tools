@@ -81,7 +81,15 @@ So `xojoctl close --save` runs `SaveFile` first and then closes with `prompt=Fal
 
 Through Xojo 2026r2.1 there is no revert or reload command. `OpenFile` on an already-open project does nothing. This is verified: edit a file on disk, send `OpenFile` again, and the stale diagnostics do not change.
 
-Run `xojoctl reload --discard`, which works on every release: through Xojo 2026r3's Reload Project scripting command where the IDE has it (per its release notes; not yet verified against a shipping 2026r3), and through an atomic close-and-reopen script on older IDEs. The manual pair—`xojoctl close --discard`, then `xojoctl open <path>`—remains equivalent.
+Xojo 2026r3 adds two IDE Script commands, `ReloadProject` and `ReloadProjectItem(itemPath) As Boolean`. `xojoctl reload --discard --file <edited file>` uses the per-item one, and a plain `reload --discard` uses the whole-project one. See [Editing and reload](editing-and-reload.md) for the rules. On older IDEs `reload` runs an atomic close-and-reopen script instead. The manual pair, `xojoctl close --discard` followed by `xojoctl open <path>`, remains equivalent, except on Windows when the project is the only one open (see the next section).
+
+## On Windows the IDE quits when its last project closes
+
+Closing the only open project quits the whole IDE, and `xojoctl` cannot start it again. The pre-2026r3 close-and-reopen therefore opens a small placeholder project, `xojoctl-keeper.xojo_project` in the temp folder, before it closes anything. It closes the placeholder once the project is back, and adds a `reload_keeper_project` note. A plain `close` and an `analyze --project` bracket still close the last project, so on Windows keep a second project open around them.
+
+## The listener drops briefly after Reload Project
+
+On Windows, right after `ReloadProject` replies, the IDE stops listening on its loopback port for about three seconds. Port discovery waits up to ten seconds for a listener to reappear instead of failing at once, so a command issued straight after a reload still connects.
 
 ## Script error line numbers are corrected
 

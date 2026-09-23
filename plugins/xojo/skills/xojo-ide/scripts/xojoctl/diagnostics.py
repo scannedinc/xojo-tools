@@ -17,6 +17,7 @@ from .discovery import *  # noqa: F401,F403
 from .classify import *  # noqa: F401,F403
 from .client import *  # noqa: F401,F403
 from .scripts import *  # noqa: F401,F403
+from .manifest import *  # noqa: F401,F403
 from .targets import *  # noqa: F401,F403
 
 
@@ -189,11 +190,11 @@ def normalize(cl: Classification) -> List[Dict[str, Any]]:
         return [normalize_diagnostic(
             {"type": "missingFiles", "message": cl.note}, "error", "config",
             "missingFiles", 1)]
-    if cl.key == "openErrors":
+    if cl.key in ("openErrors", "loadError"):
         for i, e in enumerate(cl.errors):
             n += 1
             diags.append(normalize_diagnostic(e, "error", "open",
-                                              "openErrors[%d]" % i, n))
+                                              "%s[%d]" % (cl.key, i), n))
         return diags
     for i, w in enumerate(cl.warnings):
         n += 1
@@ -281,6 +282,21 @@ class Note:
         "so the project is still open in the IDE. Disk edits made now would "
         "go stale, and an IDE-side save would overwrite them.",
         "Close it before editing: %s close --discard" % INVOCATION)
+    ITEM_RELOAD_UNSUPPORTED = (
+        "item_reload_unsupported", "info",
+        "Reloading single project items needs Xojo %s or later, so the whole "
+        "project was reloaded instead." % RELOAD_MIN_XOJO_NAME, None)
+    ITEM_RELOAD_FULL_FALLBACK = (
+        "item_reload_full_fallback", "info",
+        "ReloadProjectItem cannot reload every target here -- an external "
+        "item in XML format, an edited .xojo_project manifest, or a file the "
+        "IDE's copy of the project does not have yet -- so the whole project "
+        "was reloaded with ReloadProject instead. 'targets' says why.", None)
+    RELOAD_KEEPER = (
+        "reload_keeper_project", "info",
+        "The IDE quits when its last project closes, so a placeholder "
+        "project was held open across the close and reopen, then closed.",
+        None)
 
 
 def note(spec: Tuple[str, str, str, Optional[str]], **extra: Any) -> Dict[str, Any]:

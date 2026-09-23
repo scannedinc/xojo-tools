@@ -6,6 +6,7 @@ import argparse
 import os
 import secrets
 import sys
+import tempfile
 import time
 import unicodedata
 from typing import Any, Dict, List, Optional, Sequence
@@ -19,6 +20,7 @@ from .discovery import *  # noqa: F401,F403
 from .classify import *  # noqa: F401,F403
 from .client import *  # noqa: F401,F403
 from .scripts import *  # noqa: F401,F403
+from .manifest import *  # noqa: F401,F403
 from .targets import *  # noqa: F401,F403
 from .diagnostics import *  # noqa: F401,F403
 from .render import *  # noqa: F401,F403
@@ -490,22 +492,8 @@ def _validated_project_path(raw: str, what: str) -> str:
 
 
 def _same_project_path(a: Optional[str], b: str) -> bool:
-    """Whether two paths name the same project file.
-
-    samefile is the robust comparison (file identity: symlinks, case, 8.3
-    names) but needs both paths to exist and can raise. The fallback
-    normalizes NFC -- a macOS filesystem hands the IDE NFD while the
-    terminal produces NFC -- and normcase, for Windows.
-    """
-    if not a:
-        return False
-    try:
-        return os.path.samefile(a, b)
-    except OSError:
-        def norm(p: str) -> str:
-            return unicodedata.normalize(
-                "NFC", os.path.normcase(os.path.realpath(p)))
-        return norm(a) == norm(b)
+    """Whether two paths name the same project file; see same_file."""
+    return same_file(a, b)
 
 
 def _front_project_path(client: Client) -> Optional[str]:
@@ -741,12 +729,142 @@ def cmd_close(args: argparse.Namespace, res: Result) -> None:
             "close")
 
 
+_KEEPER_APP = """#tag Class
+Protected Class App
+Inherits ConsoleApplication
+End Class
+#tag EndClass
+"""
+
+# An old RBProjectVersion on purpose: an older IDE opening a project saved by
+# a NEWER one is the conflict to avoid; the reverse is a non-fatal warning.
+_KEEPER_MANIFEST = """Type=Console
+RBProjectVersion=2021.01
+MinIDEVersion=20070100
+Class=App;App.xojo_code;&h0000000013AF37FF;&h0000000000000000;false
+MajorVersion=1
+"""
+
+
+def _keeper_project() -> str:
+    """Write the placeholder project the close-and-reopen holds open.
+
+    Rewritten on every use -- two small files -- so a stale or damaged
+    copy can never be what the IDE is asked to open.
+    """
+    folder = os.path.join(tempfile.gettempdir(), KEEPER_DIR_NAME)
+    try:
+        os.makedirs(folder, exist_ok=True)
+        for name, text in ((KEEPER_PROJECT_NAME, _KEEPER_MANIFEST),
+                           ("App.xojo_code", _KEEPER_APP)):
+            with open(os.path.join(folder, name), "wb") as f:
+                f.write(text.replace("\n", "\r\n").encode("utf-8"))
+    except OSError as e:
+        raise XojoError("cannot write the placeholder project in %s: %s"
+                        % (folder, e.strerror or e))
+    return os.path.join(folder, KEEPER_PROJECT_NAME)
+
+
+def _reload_targets(path: Optional[str], items: Sequence[str],
+                    files: Sequence[str]) -> List[Dict[str, Any]]:
+    """Resolve --item and --file values to ReloadProjectItem arguments.
+
+    A --file becomes its dotted Navigator path from the manifest ON DISK,
+    or a manifest target when it is the .xojo_project itself. An --item is
+    passed through as typed; the manifest is consulted only to learn
+    whether it is an XML external, which ReloadProjectItem cannot reload.
+    """
+    if files and not path:
+        raise XojoError(
+            "the front project has never been saved, so there is no "
+            "manifest to map --file to a project item; pass --item NAME.")
+    manifest: List[ManifestItem] = []
+    if path:
+        try:
+            manifest = load_manifest(path)
+        except XojoError:
+            if files:
+                raise
+    targets: List[Dict[str, Any]] = []
+    for f in files:
+        full = os.path.abspath(f)
+        if same_file(path, full):
+            targets.append({"item": None, "file": f, "xml_external": False,
+                            "manifest": True})
+            continue
+        it = item_for_file(path, full, manifest)
+        if it is None:
+            raise XojoError(
+                "%s is not an item file of the front project %s.\n"
+                "Pass --item NAME, or reload the whole project with a plain "
+                "'reload --discard'." % (f, path))
+        targets.append({"item": it.nav_path, "file": f,
+                        "xml_external": it.xml_external, "manifest": False})
+    for name in items:
+        it = item_for_name(name, manifest)
+        targets.append({"item": name, "file": None,
+                        "xml_external": bool(it and it.xml_external),
+                        "manifest": False})
+    unique: List[Dict[str, Any]] = []
+    seen = set()
+    for t in targets:
+        key = "" if t["manifest"] else t["item"].lower()
+        if key not in seen:
+            seen.add(key)
+            unique.append(t)
+    return unique
+
+
+def _fallback_reason(t: Dict[str, Any]) -> str:
+    if t["manifest"]:
+        return "manifest"
+    if t["xml_external"]:
+        return "xml_external"
+    return "not_in_ide"
+
+
+def _close_and_reopen(client: Client, res: Result,
+                      path: str) -> List[Classification]:
+    """The pre-2026r3 reload: close without saving and reopen, atomically.
+
+    Off macOS the IDE quits when its last project closes, so reopening the
+    ONLY open project goes through a placeholder held open across it.
+    """
+    keeper = None
+    if sys.platform != "darwin" and res.project.get("window_count") == 1:
+        keeper = _keeper_project()
+    ex = client.exchange(script_close_and_reopen(keeper))
+    parts = _judged_parts(client, ex)
+    if any(c.verdict is Verdict.OK and c.text == RELOAD_NO_PATH
+           for c in parts):
+        raise XojoError(
+            "the front project has no saved path to reload from; "
+            "save it once in the IDE first.")
+    if any(c.verdict is Verdict.OK and c.text == RELOAD_KEEPER_FAILED
+           for c in parts):
+        raise XojoError(
+            "the placeholder project %s did not open, so the only open "
+            "project was not closed (the IDE quits when its last project "
+            "closes). Nothing was reloaded." % keeper)
+    if keeper:
+        res.notes.append(note(Note.RELOAD_KEEPER, keeper=keeper))
+    front = _front_project_path(client)
+    if not _same_project_path(front, path):
+        raise XojoError(
+            "after the close and reopen the front project is %s, "
+            "not %s; check the IDE before editing anything."
+            % (front or "unknown", path))
+    return parts
+
+
 def cmd_reload(args: argparse.Namespace, res: Result) -> None:
-    item = getattr(args, "item", None)
-    if item is not None and not item.strip():
-        # Same trap as analyze --item: an unset shell variable would silently
-        # fall through to a whole-project reload.
-        raise XojoError("--item requires a non-empty item name")
+    items = list(getattr(args, "item", None) or [])
+    files = list(getattr(args, "file", None) or [])
+    for flag, values in (("--item", items), ("--file", files)):
+        if any(not v.strip() for v in values):
+            # Same trap as analyze --item: an unset shell variable would
+            # silently fall through to a whole-project reload.
+            raise XojoError("%s requires a non-empty value" % flag)
     if not args.discard:
         # The same confirmation as a discarding close, on purpose: the flag
         # that names the data loss is the acknowledgment of it.
@@ -756,74 +874,99 @@ def cmd_reload(args: argparse.Namespace, res: Result) -> None:
             "Pass --discard to confirm.")
     started = time.monotonic()
     wall = time.time()
-    path = None
+    parts: List[Classification] = []
+    missing: List[Dict[str, Any]] = []
     with connected(args, res, wall) as client:
         health_check(client, res)
         raw = (res.ide or {}).get("version") or ""
         try:
-            # ReloadProject arrived in 2026r3. An older IDE would reject the
-            # script as a compile error, and an unreadable version reply
-            # takes the fallback too -- it works on every release.
+            # ReloadProject and ReloadProjectItem arrived in 2026r3. An older
+            # IDE would reject either script as a compile error, so neither
+            # is ever sent there; an unreadable version reply takes the
+            # fallback too -- it works on every release.
             supported = float(raw) >= RELOAD_MIN_XOJO_VERSION
         except ValueError:
             supported = False
-        if item and not supported:
-            raise XojoError(
-                "reload --item needs Xojo %s or later; this IDE is %s.\n"
-                "A whole-project 'reload --discard' works here: it closes "
-                "the project without saving and reopens it."
-                % (RELOAD_MIN_XOJO_NAME, raw or "unreadable"))
         require_project(client, res, "reload")
-        if supported:
-            ex = client.exchange(script_reload_item(item) if item
-                                 else script_reload_project())
-            parts = _judged_parts(client, ex)
-            mechanism = "reload_project"
-        else:
-            path = _front_project_path(client)
+        path = _front_project_path(client)
+        res.project["path"] = path
+        targets = _reload_targets(path, items, files)
+        full = [t for t in targets if t["manifest"] or t["xml_external"]]
+        if not supported:
             if not path:
                 raise XojoError(
                     "the front project has no saved path to reload from; "
                     "save it once in the IDE first.")
-            ex = client.exchange(script_close_and_reopen())
-            parts = _judged_parts(client, ex)
-            if any(c.verdict is Verdict.OK and c.text == RELOAD_NO_PATH
-                   for c in parts):
-                raise XojoError(
-                    "the front project has no saved path to reload from; "
-                    "save it once in the IDE first.")
-            front = _front_project_path(client)
-            if not _same_project_path(front, path):
-                raise XojoError(
-                    "after the close and reopen the front project is %s, "
-                    "not %s; check the IDE before editing anything."
-                    % (front or "unknown", path))
+            parts = _close_and_reopen(client, res, path)
             mechanism = "close_and_reopen"
-    if len(parts) > 1:
-        res.notes.append(note(Note.SPLIT_REPLY, count=len(parts) - 1))
+            if targets:
+                res.notes.append(note(Note.ITEM_RELOAD_UNSUPPORTED,
+                                      ide_version=raw or None))
+        elif not targets or full:
+            parts = _judged_parts(client, client.exchange(
+                script_reload_project()))
+            mechanism = "reload_project"
+        else:
+            for t in targets:
+                got = _judged_parts(client, client.exchange(
+                    script_reload_item(t["item"])))
+                parts.extend(got)
+                if any(c.verdict is Verdict.OK and c.text == RELOAD_ITEM_MISSING
+                       for c in got):
+                    missing.append(t)
+            mechanism = "reload_project_item"
+            if missing and all(t["file"] for t in missing):
+                # Every miss came from the manifest on disk, so the item is
+                # real -- the IDE's copy predates it. Only a whole-project
+                # reload can add it.
+                full = missing
+                missing = []
+                parts.extend(_judged_parts(client, client.exchange(
+                    script_reload_project())))
+                mechanism = "reload_project"
+    if full and supported:
+        res.notes.append(note(Note.ITEM_RELOAD_FULL_FALLBACK, targets=[
+            {"item": t["item"], "file": t["file"],
+             "reason": _fallback_reason(t)} for t in full]))
     res.timing = {"started_at": _iso_utc(wall),
                   "elapsed_ms": int((time.monotonic() - started) * 1000)}
-    res.result = {"output": next(
-        (c.text for c in parts
-         if c.verdict is Verdict.OK and c.text is not None), ex.result.text),
-        "scope": "item" if item else "project",
-        "item": item, "mechanism": mechanism}
+    outputs = [c.text for c in parts
+               if c.verdict is Verdict.OK and c.text is not None]
+    res.result = {
+        "output": outputs[-1] if outputs else None,
+        "scope": "item" if targets else "project",
+        "item": targets[0]["item"] if targets else None,
+        "items": [{"item": t["item"], "file": t["file"],
+                   "xml_external": t["xml_external"],
+                   "manifest": t["manifest"],
+                   "reloaded": all(t is not m for m in missing)}
+                  for t in targets],
+        "mechanism": mechanism}
     if path:
         res.result["path"] = path
-    apply_classification(res, worst_of(parts) or ex.result, False)
-    if item and res.result.get("output") == RELOAD_ITEM_MISSING:
+    apply_classification(res, worst_of(parts) or Classification(Verdict.EMPTY),
+                         False)
+    if missing:
+        names = ", ".join(repr(t["item"]) for t in missing)
         raise XojoError(
-            "no project item matching %r in the front project, so nothing "
-            "was reloaded. ReloadProjectItem takes the item's path, per the "
-            "2026r3 release notes." % item)
-    if res.outcome == "success":
-        if item:
-            res.summary = "reloaded %s from disk" % item
+            "no project item matching %s in the front project, so %s not "
+            "reloaded. ReloadProjectItem takes the dotted Navigator path "
+            "(Folder.Class, Module.Class) or the bare item name. It also "
+            "answers 'not found' for an external item in XML format; reload "
+            "one of those with a plain 'reload --discard'."
+            % (names, "it was" if len(missing) == 1 else "they were"))
+    if res.ok and res.outcome in ("success", "open_errors"):
+        if mechanism == "reload_project_item":
+            res.summary = ("reloaded %s from disk" % targets[0]["item"]
+                           if len(targets) == 1 else
+                           "reloaded %d items from disk" % len(targets))
         elif mechanism == "close_and_reopen":
             res.summary = ("reloaded the front project from disk "
                            "(close and reopen)")
         else:
             res.summary = "reloaded the front project from disk"
+        if res.outcome == "open_errors":
+            res.summary += "; the load reported non-fatal issues"
 
 
 def cmd_capture(args: argparse.Namespace, res: Result) -> None:
@@ -909,6 +1052,8 @@ __all__ = [
     "_VERDICT_SEVERITY",
     "_front_project_path",
     "_judged_parts",
+    "_keeper_project",
+    "_reload_targets",
     "_same_project_path",
     "_session_close",
     "_session_open",

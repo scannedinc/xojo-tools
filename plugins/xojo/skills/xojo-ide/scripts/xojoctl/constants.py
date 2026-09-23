@@ -70,6 +70,7 @@ RECV_CHUNK = 65536
 CONNECT_TIMEOUT = 10.0
 CONNECT_RETRY_SECONDS = 20.0   # finding 4: the socket churns; this is normal
 CONNECT_RETRY_INTERVAL = 0.5
+NO_LISTENER_GRACE = 10.0       # Windows: wait this long for a vanished listener
 
 # Safety ceilings to catch a wedged IDE. They are NOT expected durations, and
 # nothing here should be read as "a build takes about this long".
@@ -113,12 +114,20 @@ ANALYZE_ITEM_MISSING = "__xojoctl_item_not_found__"
 BUILD_SENTINEL = "__xojoctl_build_complete__"
 RELOAD_ITEM_MISSING = "__xojoctl_reload_item_not_found__"
 RELOAD_NO_PATH = "__xojoctl_reload_no_path__"
+RELOAD_KEEPER_FAILED = "__xojoctl_reload_keeper_failed__"
 
-# ReloadProject arrived in Xojo 2026r3. XojoVersion is a Double whose numeric
-# order matches the release order -- 2026r2.1 prints as "2026.021" -- so the
-# minimum is a float compare, not a string one.
+# ReloadProject and ReloadProjectItem arrived in Xojo 2026r3. XojoVersion is a
+# Double whose numeric order matches the release order -- 2026r2 prints
+# "2026.02", 2026r2.1 "2026.021", 2026r3 (beta 68031 included) "2026.03" --
+# so the minimum is a float compare, not a string one.
 RELOAD_MIN_XOJO_VERSION = 2026.03
 RELOAD_MIN_XOJO_NAME = "2026r3"
+
+# On Windows (and presumably Linux) the IDE QUITS when its last project
+# closes, so a close-and-reopen of the only open project kills the IDE
+# midway. The fallback holds this placeholder project open across it.
+KEEPER_DIR_NAME = "xojoctl-keeper"
+KEEPER_PROJECT_NAME = "xojoctl-keeper.xojo_project"
 
 # Exit codes
 EX_OK = 0
@@ -188,14 +197,18 @@ __all__ = [
     "HINT_AFTER",
     "INVOCATION",
     "IS_WINDOWS",
+    "KEEPER_DIR_NAME",
+    "KEEPER_PROJECT_NAME",
     "JOURNAL_MAX_BYTES",
     "JOURNAL_MAX_MESSAGES",
     "MAX_MESSAGE_BYTES",
+    "NO_LISTENER_GRACE",
     "NUL",
     "NoProjectOpen",
     "ProtocolError",
     "RECV_CHUNK",
     "RELOAD_ITEM_MISSING",
+    "RELOAD_KEEPER_FAILED",
     "RELOAD_MIN_XOJO_NAME",
     "RELOAD_MIN_XOJO_VERSION",
     "RELOAD_NO_PATH",

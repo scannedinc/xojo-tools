@@ -17,6 +17,7 @@ from .discovery import *  # noqa: F401,F403
 from .classify import *  # noqa: F401,F403
 from .client import *  # noqa: F401,F403
 from .scripts import *  # noqa: F401,F403
+from .manifest import *  # noqa: F401,F403
 from .targets import *  # noqa: F401,F403
 from .diagnostics import *  # noqa: F401,F403
 from .render import *  # noqa: F401,F403
@@ -63,7 +64,7 @@ COMMAND_BLURBS = {
     "open": "Open a project in the IDE",
     "save": "Save the front project (no prompt)",
     "close": "Close the front project",
-    "reload": "Reload the front project from disk",
+    "reload": "Reload the front project, or edited items, from disk",
     "status": "Check that the IDE is reachable and speaking v2",
     "projects": "List open workspaces and which one is frontmost",
     "version": "Report the running IDE's version",
@@ -95,7 +96,9 @@ COMMAND_EXAMPLES = {
     "projects": ("projects", "projects --select 'Desktop App'"),
     "save": ("save",),
     "close": ("close --save", "close --discard"),
-    "reload": ("reload --discard", "reload --item Window1 --discard"),
+    "reload": ("reload --discard",
+               "reload --discard --file Views/Window1.xojo_window",
+               "reload --discard --item Utils.Customer"),
     "capture": ("capture --seconds 60 --json > capture.json",),
 }
 
@@ -419,15 +422,23 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser(
         "reload", parents=[conn, out],
         help="reload the front project from disk",
-        description="Re-reads the front project from disk. On Xojo 2026r3 or "
-                    "later this runs Reload Project (the renamed Revert to "
-                    "Saved); on older IDEs it closes without saving and "
-                    "reopens, which lands in the same place. Either way "
-                    "unsaved IDE changes are discarded without prompting, so "
-                    "it requires --discard, exactly like a discarding close.")
-    s.add_argument("--item", metavar="NAME",
-                   help="reload one project item instead of the whole "
-                        "project (needs Xojo 2026r3 or later)")
+        description="Re-reads the front project, or just the named items, "
+                    "from disk. On Xojo 2026r3 or later --file and --item "
+                    "reload only those items (ReloadProjectItem); an "
+                    "external item in XML format or an edited .xojo_project "
+                    "reloads the whole project instead, because "
+                    "ReloadProjectItem cannot. With no --file or --item, or "
+                    "on an older IDE, the whole project is reloaded: Reload "
+                    "Project on 2026r3, a close without saving and a reopen "
+                    "before it. Either way unsaved IDE changes are discarded "
+                    "without prompting, so it requires --discard, exactly "
+                    "like a discarding close.")
+    s.add_argument("--file", metavar="PATH", action="append",
+                   help="reload the project item stored in this file; "
+                        "repeat for each file you edited")
+    s.add_argument("--item", metavar="NAME", action="append",
+                   help="reload this project item, by its dotted Navigator "
+                        "path (Folder.Class) or bare name; repeatable")
     s.add_argument("--discard", action="store_true",
                    help="discard unsaved changes and reload")
     s.set_defaults(func=cmd_reload)

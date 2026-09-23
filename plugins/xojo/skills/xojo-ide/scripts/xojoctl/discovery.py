@@ -130,6 +130,13 @@ def discover_port(quick: float = 6.0, patient: float = FIRST_REPLY_CEILING,
             "no Xojo.exe process is running. The IDE must already be running; "
             "xojoctl cannot start it.")
     candidates = listening_ports(pids)
+    # The listener comes and goes: Reload Project (2026r3, Windows) drops it
+    # for about 3s after replying, so a command sent right after a reload
+    # found none and failed at once. Wait briefly for it before giving up.
+    grace = started + min(NO_LISTENER_GRACE, patient)
+    while not candidates and time.monotonic() < grace:
+        time.sleep(0.25)
+        candidates = listening_ports(pids)
     if not candidates:
         raise TransportUnavailable(
             "Xojo is running (PIDs %s) but owns no loopback TCP listener.\n"

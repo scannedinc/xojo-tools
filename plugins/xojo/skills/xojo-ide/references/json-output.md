@@ -62,7 +62,19 @@ The IDE's own shapes are awkward, so `xojoctl` normalizes them.
 ## Two `result` fields commands add
 
 - **`analyze --project` adds `result.session`**: `{project, was_open, closed}`, plus `open_issues: true` when the project loaded with non-fatal complaints. `closed: false` means the bracketed session left the project open in the IDE — every such document also carries a `session_not_closed` note, and a clean analyze is promoted to exit 4. Do not edit project files on disk while `closed` is `false`.
-- **`reload` adds `result.mechanism`**: `"reload_project"` (Xojo 2026r3's Reload Project ran) or `"close_and_reopen"` (the pre-2026r3 fallback), with `result.path` recording the reopened path on the fallback.
+- **`reload` adds `result.mechanism`** and a few related fields.
+  - `result.mechanism` is one of three values:
+    - `"reload_project_item"`: Xojo 2026r3's `ReloadProjectItem` reloaded just the named items.
+    - `"reload_project"`: 2026r3's Reload Project reloaded the whole project.
+    - `"close_and_reopen"`: the pre-2026r3 fallback.
+  - `result.path` is the front project's path.
+  - `result.scope` is `"item"` when you passed `--file` or `--item`, and `"project"` otherwise.
+  - `result.items` lists one `{item, file, xml_external, manifest, reloaded}` per target. `item` is the dotted Navigator path that was sent, and `result.item` repeats the first one.
+  - Three notes explain a reload that did more than you asked for:
+    - **`item_reload_unsupported`**: the IDE is older than 2026r3, so the whole project was reloaded. It carries `ide_version`.
+    - **`item_reload_full_fallback`**: some target could not be reloaded on its own, so the whole project was. Its `targets[].reason` gives why: `xml_external`, `manifest` (the `.xojo_project` was among the files), or `not_in_ide` (the manifest on disk names an item the IDE's copy does not have yet).
+    - **`reload_keeper_project`**: the fallback held a placeholder project open, because the IDE quits when its last project closes.
+  - A Reload Project on a project saved by an older IDE comes back as `outcome: "open_errors"` with exit 0 and an `IDE Version Conflict` warning in `diagnostics`. This is the same result `open` gives for that project.
 
 ## What `error` means
 
