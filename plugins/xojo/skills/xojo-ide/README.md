@@ -105,6 +105,19 @@ The JSON result names which mechanism ran. A reload discards unsaved changes lik
 xojoctl reload --discard --file Utils/Customer.xojo_code --file wnMain.xojo_window
 ```
 
+### Turn Agentic Mode on or off
+
+Xojo 2026r3's Agentic Mode makes the IDE reload project files as they change on disk. It is set per project and starts off every time a project opens.
+
+```console
+$ xojoctl agentic --on
+ok Agentic Mode is on for MyApp.xojo_project
+```
+
+The IDE offers only a toggle and cannot report the state, so `agentic` reads it from a side effect. Turning the mode on writes `AGENTS.md` and `CLAUDE.md` into the project folder, overwriting any that are there. `agentic` toggles a second time when the first toggle went the wrong way. It also puts back any agent files the IDE overwrote; pass `--keep-agent-files` to keep Xojo's versions. `--toggle` flips the mode once and reports the result.
+
+The mode can lag an edit by a few seconds and can miss one, so keep running `reload --discard --file` before you analyze, run, or build. See [Editing and reload](references/editing-and-reload.md#agentic-mode-xojo-2026r3).
+
 ### Analyze the project
 
 ```console
@@ -175,6 +188,7 @@ The full JSON schema is in [JSON output](references/json-output.md).
 | `save` | Save the front project without a prompt |
 | `close` | Close the front project |
 | `reload` | Reload edited items (`--file`, Xojo 2026r3+) or the whole front project from disk |
+| `agentic` | Turn Agentic Mode on or off for the front project (Xojo 2026r3+) |
 | `analyze` | Run Analyze Project and report errors and warnings |
 | `build` | Build for one or more targets |
 | `run` | Run the project in the IDE debugger |

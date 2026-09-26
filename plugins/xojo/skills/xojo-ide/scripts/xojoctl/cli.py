@@ -51,7 +51,7 @@ def help_theme() -> Theme:
 # test suite asserts it, so a new command cannot silently vanish from help.
 COMMAND_GROUPS: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
     ("PROJECT COMMANDS", ("analyze", "build", "run", "stop")),
-    ("PROJECT STATE", ("open", "save", "close", "reload")),
+    ("PROJECT STATE", ("open", "save", "close", "reload", "agentic")),
     ("INSPECTION", ("status", "projects", "version", "targets")),
     ("ADVANCED", ("script", "capture")),
 )
@@ -65,6 +65,7 @@ COMMAND_BLURBS = {
     "save": "Save the front project (no prompt)",
     "close": "Close the front project",
     "reload": "Reload the front project, or edited items, from disk",
+    "agentic": "Turn Agentic Mode on or off for the front project",
     "status": "Check that the IDE is reachable and speaking v2",
     "projects": "List open workspaces and which one is frontmost",
     "version": "Report the running IDE's version",
@@ -99,6 +100,7 @@ COMMAND_EXAMPLES = {
     "reload": ("reload --discard",
                "reload --discard --file Views/Window1.xojo_window",
                "reload --discard --item Utils.Customer"),
+    "agentic": ("agentic --on", "agentic --off", "agentic --on --json"),
     "capture": ("capture --seconds 60 --json > capture.json",),
 }
 
@@ -442,6 +444,32 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--discard", action="store_true",
                    help="discard unsaved changes and reload")
     s.set_defaults(func=cmd_reload)
+
+    s = sub.add_parser(
+        "agentic", parents=[conn, out],
+        help="turn Agentic Mode on or off for the front project",
+        description="Agentic Mode (Xojo %s or later) makes the IDE reload "
+                    "project files as they change on disk. It is set per "
+                    "project and starts off. The IDE offers only a toggle, "
+                    "with no way to read the state, so %s reads it from "
+                    "the agent files (%s) the IDE writes into the project "
+                    "folder when the mode turns on, and toggles a second "
+                    "time when the first one went the wrong way. That write "
+                    "overwrites existing agent files; %s puts them back "
+                    "unless --keep-agent-files is given."
+                    % (AGENTIC_MIN_XOJO_NAME, TOOL_NAME,
+                       " and ".join(AGENTIC_FILES), TOOL_NAME))
+    g = s.add_mutually_exclusive_group(required=True)
+    g.add_argument("--on", action="store_true",
+                   help="turn Agentic Mode on")
+    g.add_argument("--off", action="store_true",
+                   help="turn Agentic Mode off")
+    g.add_argument("--toggle", action="store_true",
+                   help="flip Agentic Mode once and report the new state")
+    s.add_argument("--keep-agent-files", action="store_true",
+                   help="leave the agent files Xojo writes, instead of "
+                        "restoring the ones it overwrote")
+    s.set_defaults(func=cmd_agentic)
 
     for canonical, sp in _subparsers(sub).items():
         sp.command_name = canonical

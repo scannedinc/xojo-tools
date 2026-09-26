@@ -346,6 +346,9 @@ def test_sanitize() -> None:
 # ---------------------------------------------------------------------------
 
 
+MOCK_AGENT_NOTES = b"## Project Notes\r\n\r\n- Notes for coding agents.\r\n"
+
+
 class MockIDE:
     """A fake Xojo IDE speaking protocol v2 over this platform's transport."""
 
@@ -360,6 +363,9 @@ class MockIDE:
         self.close_fails = False     # CloseProject replies a scriptError
         self.reload_items = {"window1"}  # what ReloadProjectItem finds (lowercase)
         self.reload_load_error = False   # ReloadProject sends a bare loadError
+        self.agentic = False         # Agentic Mode state of the front project
+        self.agentic_refuse = False  # ToggleAgenticMode fails at runtime
+        self.agentic_writes = True   # turning it on writes the agent files
         self._dir = None
         if X.IS_WINDOWS:
             self._srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -427,6 +433,22 @@ class MockIDE:
                     tag: object, script: str) -> None:
         if "SILENT" in script:
             return                        # a script with no Print never replies
+        if "ToggleAgenticMode" in script:
+            if self.agentic_refuse:
+                # What 2026r3 sends for a never-saved front project.
+                self._send(conn, {"tag": tag, "response": {"scriptError": [
+                    {"type": "scriptRuntimeError", "line": 0, "number": 0,
+                     "message": ""}]}})
+                return
+            self.agentic = not self.agentic
+            if self.agentic and self.agentic_writes and self.front_path:
+                # Turning it on overwrites both files, before the reply.
+                folder = os.path.dirname(self.front_path)
+                for name in X.AGENTIC_FILES:
+                    with open(os.path.join(folder, name), "wb") as f:
+                        f.write(MOCK_AGENT_NOTES)
+            self._send(conn, {"tag": tag, "response": "toggled"})
+            return
         if "SPLIT" in script:
             # One message delivered across two writes.
             blob = json.dumps({"tag": tag, "response": "split-ok"}).encode() + X.NUL
@@ -1719,6 +1741,27 @@ def test_discovery_budget() -> None:
               time.monotonic() - t0 < 2.0, True)
         check("no quick probe was given more than the budget",
               max(t for _, t in calls) <= 0.5 + 0.01, True)
+
+        # The listener set changes during discovery: at the first scan only
+        # a stray listener was up (the IDE was serving another client), and
+        # the IDE's own port reappeared a moment later. Discovery must
+        # rescan rather than probe the stray port until the ceiling.
+        scans = []
+
+        def shifting_ports(pids):
+            scans.append(1)
+            return [50097] if len(scans) == 1 else [24087, 50097]
+
+        set_global("listening_ports", shifting_ports)
+        set_global("probe_port",
+                   lambda port, timeout, token: port == 24087)
+        t0 = time.monotonic()
+        try:
+            port = X.discover_port(quick=0.1, patient=5.0)
+        except X.TransportUnavailable:
+            port = None
+        check("discovery rescans and finds a listener that appeared later",
+              (port, time.monotonic() - t0 < 2.0), (24087, True))
     finally:
         for _n, _v in zip(("xojo_pids", "listening_ports", "probe_port"), old):
             set_global(_n, _v)
@@ -2018,6 +2061,145 @@ def test_command_flows() -> None:
         ide.close()
 
 
+def test_agentic() -> None:
+    """agentic --on/--off/--toggle against a mock IDE that, like 2026r3,
+    offers only a toggle and writes the agent files when the mode turns on.
+
+    The state is read from that write, and the files it overwrote must come
+    back: a user's own CLAUDE.md is not the IDE's to replace.
+    """
+    print("\nagentic mode")
+    ide = MockIDE()
+    ide.version = "2026.03"
+    old_open = X.open_client
+    old_grace = X.AGENTIC_WRITE_GRACE
+    root = tempfile.mkdtemp()
+    ide.front_path = os.path.join(root, "App.xojo_project")
+    claude = os.path.join(root, "CLAUDE.md")
+    agents = os.path.join(root, "AGENTS.md")
+    user_notes = b"# My project rules\n"
+
+    def fake_open(args, res):
+        return X.Client(ide.transport(), first_ceiling=5.0, reply_ceiling=5.0)
+
+    def agentic(on=False, off=False, toggle=False, keep=False):
+        args = argparse.Namespace(
+            quiet=True, json=False, timeout=5.0, warm_timeout=5.0,
+            connect_timeout=5.0, color="never", on=on, off=off,
+            toggle=toggle, keep_agent_files=keep)
+        res = X.Result(command="agentic")
+        X.cmd_agentic(args, res)
+        return res
+
+    def read(path):
+        with open(path, "rb") as f:
+            return f.read()
+
+    def toggles_sent(mark):
+        return sum("ToggleAgenticMode" in s for s in ide.scripts[mark:])
+
+    def codes(res):
+        return [n["code"] for n in res.notes]
+
+    try:
+        set_global("open_client", fake_open)
+        set_global("AGENTIC_WRITE_GRACE", 0.2)
+        with open(claude, "wb") as f:
+            f.write(user_notes)
+
+        mark = len(ide.scripts)
+        res = agentic(on=True)
+        check("agentic --on from off: one toggle, state read as on",
+              (res.exit_code, res.result["state"], toggles_sent(mark),
+               ide.agentic),
+              (0, "on", 1, True))
+        check("agentic: the user's CLAUDE.md is put back",
+              read(claude), user_notes)
+        check("agentic: a new AGENTS.md is left and reported as created",
+              (read(agents), [f["action"] for f in res.result["files"]]),
+              (MOCK_AGENT_NOTES, ["created", "restored"]))
+        check("agentic: notes say what happened to the files",
+              [c for c in codes(res) if c.startswith("agentic_files")],
+              ["agentic_files_restored", "agentic_files_created"])
+        check("agentic: the per-project note is always given",
+              "agentic_per_project" in codes(res), True)
+
+        mark = len(ide.scripts)
+        res = agentic(on=True)
+        check("agentic --on when already on: toggles off, then on again",
+              (res.result["state"], toggles_sent(mark), ide.agentic,
+               "agentic_toggled_twice" in codes(res)),
+              ("on", 2, True, True))
+        check("agentic: CLAUDE.md survives the second turn-on too",
+              read(claude), user_notes)
+
+        mark = len(ide.scripts)
+        res = agentic(off=True)
+        check("agentic --off when on: one toggle, nothing written",
+              (res.result["state"], toggles_sent(mark), ide.agentic,
+               res.result["files"]),
+              ("off", 1, False, []))
+
+        mark = len(ide.scripts)
+        res = agentic(off=True)
+        check("agentic --off when off: through on and back, files restored",
+              (res.result["state"], toggles_sent(mark), ide.agentic,
+               read(claude)),
+              ("off", 2, False, user_notes))
+
+        mark = len(ide.scripts)
+        res = agentic(toggle=True)
+        check("agentic --toggle flips once and reports the new state",
+              (res.result["state"], res.result["requested"],
+               toggles_sent(mark)),
+              ("on", "toggle", 1))
+
+        agentic(off=True)
+        res = agentic(on=True, keep=True)
+        check("agentic --keep-agent-files leaves the IDE's version",
+              (read(claude), "agentic_files_kept" in codes(res)),
+              (MOCK_AGENT_NOTES, True))
+        with open(claude, "wb") as f:
+            f.write(user_notes)
+
+        ide.agentic = False
+        ide.agentic_writes = False
+        mark = len(ide.scripts)
+        check_raises("agentic: no write after two toggles is an unknown state",
+                     lambda: agentic(on=True), X.XojoError)
+        check("agentic: it gave up after two toggles", toggles_sent(mark), 2)
+        ide.agentic_writes = True
+
+        ide.agentic_refuse = True
+        res = agentic(on=True)
+        check("agentic: a refused toggle is a script error with a remedy",
+              (res.exit_code, res.error["code"], res.result["toggles"],
+               read(claude)),
+              (X.EX_SCRIPT_ERROR, "agentic_refused", 0, user_notes))
+        ide.agentic_refuse = False
+
+        ide.version = "2026.021"
+        mark = len(ide.scripts)
+        check_raises("agentic: an IDE before 2026r3 is refused",
+                     lambda: agentic(on=True), X.XojoError)
+        check("agentic: nothing is toggled on an old IDE",
+              toggles_sent(mark), 0)
+        ide.version = "2026.03"
+
+        saved, ide.front_path = ide.front_path, None
+        check_raises("agentic: a never-saved project is refused",
+                     lambda: agentic(on=True), X.XojoError)
+        ide.front_path = os.path.join(root, "App.xojo_binary_project")
+        check_raises("agentic: a binary project is refused",
+                     lambda: agentic(on=True), X.XojoError)
+        ide.front_path = saved
+    finally:
+        set_global("open_client", old_open)
+        set_global("AGENTIC_WRITE_GRACE", old_grace)
+        ide.close()
+        shutil.rmtree(root, ignore_errors=True)
+
+
 def main() -> int:
     test_escaping()
     test_shell_path()
@@ -2053,6 +2235,7 @@ def main() -> int:
     test_peer_uid()
     test_render_output_with_warning()
     test_command_flows()
+    test_agentic()
     test_client()
     print("\n%d passed, %d failed" % (PASS, FAIL))
     return 1 if FAIL else 0

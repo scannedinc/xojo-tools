@@ -167,6 +167,13 @@ def discover_port(quick: float = 6.0, patient: float = FIRST_REPLY_CEILING,
     # Round-robin an EQUAL SHARE of what is left, so a silent listener that
     # happens to sort first cannot starve the real IDE of its turn.
     while time.monotonic() < deadline:
+        # Rescan every round: the listener set changes under us. The IDE
+        # stops listening while another client holds its one connection,
+        # and short-lived Xojo listeners come and go (one appeared during
+        # an Agentic Mode reload, 2026r3 Windows). A list fixed at the
+        # first scan probed only that stray port until the ceiling, while
+        # the real IDE was listening again seconds later.
+        candidates = listening_ports(pids) or candidates
         round_started = time.monotonic()
         share = (deadline - round_started) / len(candidates)
         for port in candidates:

@@ -259,6 +259,20 @@ def script_close_and_reopen(keeper: Optional[str] = None) -> str:
             % (xojo_string_literal(RELOAD_NO_PATH), body))
 
 
+def script_toggle_agentic() -> str:
+    """Flip Agentic Mode for the FRONT project (Xojo 2026r3+).
+
+    It is a toggle with no getter: none of AgenticMode, IsAgenticMode,
+    AgenticModeEnabled or AgenticModeOn exists (verified on 2026r3), so
+    the caller infers the new state from the agent files the IDE writes
+    when the mode turns on. The mode is per project, and a project that
+    was never saved makes the command fail with an empty
+    scriptRuntimeError.
+    """
+    return 'DoCommand("ToggleAgenticMode")\nPrint %s' % xojo_string_literal(
+        "toggled")
+
+
 def script_run() -> str:
     return 'DoCommand("RunApp")\nPrint %s' % xojo_string_literal("running")
 
@@ -283,6 +297,7 @@ __all__ = [
     "script_save_project",
     "script_select_window",
     "script_stop",
+    "script_toggle_agentic",
     "script_version",
     "script_window_count",
 ]

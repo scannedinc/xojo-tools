@@ -969,6 +969,205 @@ def cmd_reload(args: argparse.Namespace, res: Result) -> None:
             res.summary += "; the load reported non-fatal issues"
 
 
+def _agent_file_stamps(folder: str) -> Dict[str, Optional[Any]]:
+    """Each agent file's (mtime_ns, size), or None where it is absent."""
+    stamps: Dict[str, Optional[Any]] = {}
+    for name in AGENTIC_FILES:
+        try:
+            st = os.stat(os.path.join(folder, name))
+            stamps[name] = (st.st_mtime_ns, st.st_size)
+        except FileNotFoundError:
+            stamps[name] = None
+    return stamps
+
+
+def _agent_files_written(folder: str, before: Dict[str, Optional[Any]],
+                         grace: float) -> List[str]:
+    """The agent files the IDE wrote since BEFORE was taken.
+
+    Turning Agentic Mode on rewrites them even when the content is
+    identical, and the write lands before the toggle's reply (verified on
+    2026r3), so the grace only covers a slow disk. Turning it off writes
+    nothing, which costs the whole grace.
+    """
+    deadline = time.monotonic() + grace
+    while True:
+        now = _agent_file_stamps(folder)
+        written = [n for n in AGENTIC_FILES
+                   if now[n] is not None and now[n] != before[n]]
+        if written or time.monotonic() >= deadline:
+            return written
+        time.sleep(0.1)
+
+
+def _read_agent_file(path: str) -> Optional[bytes]:
+    try:
+        with open(path, "rb") as f:
+            return f.read()
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        # Refuse BEFORE toggling: a file that cannot be backed up would be
+        # overwritten beyond recovery.
+        raise XojoError("cannot read %s to back it up before Agentic Mode "
+                        "overwrites it: %s" % (path, e.strerror or e))
+
+
+def _restore_agent_files(folder: str, originals: Dict[str, Optional[bytes]],
+                         written: Sequence[str],
+                         keep: bool) -> List[Dict[str, Any]]:
+    """Put back the agent files the IDE overwrote; report every one it wrote.
+
+    A restore that fails leaves a copy of the original in the temp folder
+    and says where, because by then the file itself holds Xojo's version.
+    """
+    files: List[Dict[str, Any]] = []
+    for name in AGENTIC_FILES:
+        if name not in written:
+            continue
+        path = os.path.join(folder, name)
+        original = originals.get(name)
+        entry: Dict[str, Any] = {"name": name, "path": path,
+                                 "existed": original is not None}
+        if original is None:
+            entry["action"] = "created"
+        elif keep:
+            entry["action"] = "kept_xojo_version"
+        else:
+            try:
+                current = _read_agent_file(path)
+            except XojoError:
+                current = None
+            if current == original:
+                entry["action"] = "unchanged"
+            else:
+                try:
+                    with open(path, "wb") as f:
+                        f.write(original)
+                    entry["action"] = "restored"
+                except OSError as e:
+                    fd, backup = tempfile.mkstemp(prefix="xojoctl-%s-" % name)
+                    with os.fdopen(fd, "wb") as f:
+                        f.write(original)
+                    entry.update(action="restore_failed", backup=backup,
+                                 error=str(e.strerror or e))
+        files.append(entry)
+    return files
+
+
+def cmd_agentic(args: argparse.Namespace, res: Result) -> None:
+    want = "on" if args.on else "off" if args.off else None
+    started = time.monotonic()
+    wall = time.time()
+    folder: Optional[str] = None
+    path: Optional[str] = None
+    originals: Dict[str, Optional[bytes]] = {}
+    written_any: List[str] = []
+    toggles = 0
+    state: Optional[str] = None
+    refused = False
+    files: List[Dict[str, Any]] = []
+    try:
+        with connected(args, res, wall) as client:
+            health_check(client, res)
+            raw = (res.ide or {}).get("version") or ""
+            try:
+                supported = float(raw) >= AGENTIC_MIN_XOJO_VERSION
+            except ValueError:
+                supported = False
+            if not supported:
+                # An older IDE would run DoCommand with an unknown name,
+                # which proves nothing either way.
+                raise XojoError(
+                    "Agentic Mode needs Xojo %s or later; this IDE reports "
+                    "%s." % (AGENTIC_MIN_XOJO_NAME, raw or "no version"))
+            require_project(client, res, "agentic")
+            path = _front_project_path(client)
+            if path:
+                # The IDE reports a Windows path in 8.3 form (MYAPP~1.XOJ),
+                # which hides the extension this check and the notes need.
+                path = os.path.realpath(path)
+            res.project["path"] = path
+            if not path:
+                raise XojoError(
+                    "the front project has never been saved. Agentic Mode "
+                    "works only with a project saved in text format "
+                    "(.xojo_project); save it once in the IDE first.")
+            if not path.lower().endswith(".xojo_project"):
+                raise XojoError(
+                    "%s is not saved in text format. Agentic Mode works only "
+                    "with .xojo_project projects." % path)
+            folder = os.path.dirname(path)
+            originals = {n: _read_agent_file(os.path.join(folder, n))
+                         for n in AGENTIC_FILES}
+            for _attempt in (1, 2):
+                before = _agent_file_stamps(folder)
+                parts = _judged_parts(client, client.exchange(
+                    script_toggle_agentic()))
+                worst = worst_of(parts)
+                if worst is not None and worst.verdict is Verdict.SCRIPT_ERROR:
+                    apply_classification(res, worst, False)
+                    refused = True
+                    break
+                toggles += 1
+                written = _agent_files_written(folder, before,
+                                               AGENTIC_WRITE_GRACE)
+                written_any.extend(n for n in written if n not in written_any)
+                state = "on" if written else "off"
+                if want is None or state == want:
+                    break
+    finally:
+        if folder is not None:
+            files = _restore_agent_files(folder, originals, written_any,
+                                         args.keep_agent_files)
+    res.timing = {"started_at": _iso_utc(wall),
+                  "elapsed_ms": int((time.monotonic() - started) * 1000)}
+    res.result = {"requested": want or "toggle", "state": state,
+                  "state_source": "agent_files" if state else None,
+                  "toggles": toggles, "path": path, "files": files}
+    if refused:
+        res.summary = "the IDE refused to toggle Agentic Mode"
+        res.error = {
+            "code": "agentic_refused",
+            "message": "DoCommand(\"ToggleAgenticMode\") failed with a "
+                       "script runtime error, so Agentic Mode did not "
+                       "change.",
+            "remedy": ["Check that Enable AI Features is on, in the IDE's "
+                       "AI settings.",
+                       "Agentic Mode works only with a saved text-format "
+                       "project (.xojo_project)."]}
+        return
+    failed = [f for f in files if f["action"] == "restore_failed"]
+    if failed:
+        raise XojoError(
+            "Agentic Mode overwrote %s and xojoctl could not put the "
+            "original back (%s). The original is saved at %s."
+            % (", ".join(f["path"] for f in failed),
+               "; ".join(f["error"] for f in failed),
+               ", ".join(f["backup"] for f in failed)))
+    if want is not None and state != want:
+        # Two toggles always pass through both states, so a mismatch means
+        # the files were not written when the mode turned on -- a read-only
+        # file, say -- and the state cannot be inferred.
+        res.result["state"] = None
+        res.result["state_source"] = None
+        raise XojoError(
+            "toggled Agentic Mode twice without seeing it write %s in %s, "
+            "so its state is unknown. Check File > Agentic Mode in the IDE."
+            % (" or ".join(AGENTIC_FILES), folder))
+    res.notes.append(note(Note.AGENTIC_PER_PROJECT))
+    if toggles > 1:
+        res.notes.append(note(Note.AGENTIC_TOGGLED_TWICE))
+    for code, action in ((Note.AGENTIC_FILES_RESTORED, "restored"),
+                         (Note.AGENTIC_FILES_KEPT, "kept_xojo_version"),
+                         (Note.AGENTIC_FILES_CREATED, "created")):
+        names = [f["name"] for f in files if f["action"] == action]
+        if names:
+            res.notes.append(note(code, files=names))
+    res.outcome = "success"
+    res.summary = "Agentic Mode is %s for %s" % (state, os.path.basename(path))
+
+
 def cmd_capture(args: argparse.Namespace, res: Result) -> None:
     started = time.monotonic()
     wall = time.time()
@@ -1050,6 +1249,10 @@ def render_targets(res: Result, st: Style, out: Any) -> None:
 
 __all__ = [
     "_VERDICT_SEVERITY",
+    "_agent_file_stamps",
+    "_agent_files_written",
+    "_read_agent_file",
+    "_restore_agent_files",
     "_front_project_path",
     "_judged_parts",
     "_keeper_project",
@@ -1060,6 +1263,7 @@ __all__ = [
     "_simple",
     "_validated_project_path",
     "apply_classification",
+    "cmd_agentic",
     "cmd_analyze",
     "cmd_build",
     "cmd_capture",

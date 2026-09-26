@@ -4,7 +4,7 @@ An agent has two edit paths: the disk (change the text-format project files, the
 
 ## The two silent failure modes
 
-The IDE loads the whole project into memory and never watches the disk. Two mistakes therefore fail without any error:
+The IDE loads the whole project into memory and does not watch the disk. Xojo 2026r3's Agentic Mode changes that, but it is off by default and not reliable enough to replace a reload (see [Agentic Mode](#agentic-mode-xojo-2026r3) below). Two mistakes therefore fail without any error:
 
 1. **Edit without reload.** You edit a file on disk and run or analyze. The IDE uses its stale in-memory copy, and your change appears to have no effect. Nothing reports the staleness.
 2. **Save over disk edits.** You edit a file on disk, then the IDE saves (a `save` command, a build step that saves, or the user pressing Save). The IDE writes its stale in-memory copy over your edit and destroys it. Nothing reports the overwrite.
@@ -56,6 +56,38 @@ OpenFile(path)
 ```
 
 `ProjectShellPath` returns the path shell-escaped (`My\ Desktop\ App.xojo_project`); pass it to `OpenFile` unchanged. `CloseProject(False)` discards unsaved changes without a prompt. This atomic script is what `reload --discard` itself sends on pre-2026r3 IDEs. Off macOS, when the project is the only one open, it adds a placeholder project around the close and reopen. It is one script, so no window exists in which the user could bring another project frontmost between the path fetch and the close.
+
+## Agentic Mode (Xojo 2026r3)
+
+Xojo 2026r3 adds Agentic Mode (File ▸ Agentic Mode). While it is on, the IDE reloads project files as they change on disk, and reloads the whole project when files are added. It needs a project saved in text format and Enable AI Features turned on in the IDE's AI settings. Everything below was verified against 2026r3 (build 68087) on Windows.
+
+Turn it on and off with `xojoctl agentic --on` and `xojoctl agentic --off`:
+
+- **The mode is per project, and it starts off.** It covers the front project only. A project opened later starts with it off, and every project is off again after the IDE restarts. Turn it on again after each open.
+- **The IDE offers only a toggle, with no way to read the state.** The one IDE Script hook is `DoCommand("ToggleAgenticMode")`. `agentic` reads the state from a side effect: turning the mode on writes `AGENTS.md` and `CLAUDE.md` into the project folder before the toggle replies, and turning it off writes nothing. When the first toggle goes the wrong way, `agentic` toggles again.
+- **Turning it on overwrites `CLAUDE.md` and `AGENTS.md` in the project folder.** There is no prompt and no backup, even when the files hold the user's own instructions. `agentic` backs them up and puts them back. Files the IDE creates where none existed are left in place and reported. Turning the mode on from the IDE's menu has no such guard. Check both files after anyone uses the menu.
+- **A never-saved project cannot use it.** The toggle then fails with an empty `scriptRuntimeError`. `agentic` refuses before sending it.
+
+What the mode does and does not guarantee:
+
+- **An edit reaches the IDE 1 to 3 seconds later.** A command sent right after an edit can still see the old code. The IDE sends nothing when the reload happens, so there is no signal to wait for.
+- **An automatic reload can be missed.** In one of eleven tries, an edit followed at once by a save was never picked up: the IDE kept the old code and nothing reported it. The mode narrows the two silent failure modes above; it does not remove them.
+- **Unsaved IDE changes lose to the disk.** When a file changes, the IDE's unsaved changes to that item are discarded without a prompt.
+- **Turning the mode on catches up.** Disk edits made while it was off are picked up when it turns on, and nothing is written over them.
+- **A whole-project reload can raise a modal dialog.** When the manifest names a file that is not on disk, the IDE shows a Locate dialog. It blocks every IDE Script, and so every `xojoctl` command, until someone answers it.
+- **A reload that finds a problem sends a message nobody asked for.** It is a `loadError`, tagged with the last tag the client sent, so it can land in the reply of the next `xojoctl` command as `outcome: "open_errors"`. A clean reload sends nothing.
+
+So with Agentic Mode on, keep reloading: run `reload --discard --file ...` after each batch of edits and before `analyze`, `run`, or `build`. Reloading an item the IDE has already reloaded costs little and changes nothing. The mode is still worth turning on: it keeps the user's view of the project current while you work.
+
+### The file protocol in Xojo's notes
+
+The `AGENTS.md` that Xojo writes tells agents to run the project through files in the project folder:
+
+- Create an empty `XojoRunProject.txt`. The IDE deletes it about 2 seconds later and runs the project.
+- Compile errors go to `XojoCompileErrors.txt`, one per line: `App.Marker, line 1: This item does not exist: Return undefinedThing + 1`. The IDE deletes a stale copy when the run starts.
+- A clean run leaves nothing behind, so a missing errors file cannot tell a clean compile from one still in progress. The errors file appeared 24 seconds after the trigger even for a one-class project.
+
+With `xojoctl` available, prefer `xojoctl run` and `xojoctl analyze`. They report the result the moment the IDE has one, with structured diagnostics and an exit code. The file protocol works only for a project with Agentic Mode on.
 
 ## Editing through IDE Script instead
 

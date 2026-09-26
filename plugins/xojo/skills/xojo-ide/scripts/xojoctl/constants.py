@@ -123,6 +123,17 @@ RELOAD_KEEPER_FAILED = "__xojoctl_reload_keeper_failed__"
 RELOAD_MIN_XOJO_VERSION = 2026.03
 RELOAD_MIN_XOJO_NAME = "2026r3"
 
+# Agentic Mode (File > Agentic Mode) arrived in the same release. Its only
+# IDE Script hook is DoCommand("ToggleAgenticMode"): there is no getter.
+# Verified on 2026r3 (build 68087, Windows): turning the mode ON writes
+# these files into the project folder -- overwriting any that exist, with
+# no prompt and no backup -- before the toggle's reply arrives; turning it
+# OFF writes nothing. That write is the only observable sign of the state.
+AGENTIC_MIN_XOJO_VERSION = RELOAD_MIN_XOJO_VERSION
+AGENTIC_MIN_XOJO_NAME = RELOAD_MIN_XOJO_NAME
+AGENTIC_FILES = ("AGENTS.md", "CLAUDE.md")
+AGENTIC_WRITE_GRACE = 1.0      # seconds to look for the write after the reply
+
 # On Windows (and presumably Linux) the IDE QUITS when its last project
 # closes, so a close-and-reopen of the only open project kills the IDE
 # midway. The fallback holds this placeholder project open across it.
@@ -175,6 +186,10 @@ class NoProjectOpen(XojoError):
 
 
 __all__ = [
+    "AGENTIC_FILES",
+    "AGENTIC_MIN_XOJO_NAME",
+    "AGENTIC_MIN_XOJO_VERSION",
+    "AGENTIC_WRITE_GRACE",
     "ANALYZE_ITEM_MISSING",
     "ANALYZE_SENTINEL",
     "BUILD_CEILING",

@@ -59,7 +59,7 @@ The IDE's own shapes are awkward, so `xojoctl` normalizes them.
 - **`line` comes from the human `position` string.** It is null when `xojoctl` cannot establish it. It is never 0 and never a guess. `line_source` records where the number came from.
 - **`source_is_span` marks `source` as the exact region the IDE highlights.** That region can be incomplete on purpose. Note the unclosed parenthesis in the example above. Use it to draw a caret. Do not parse it.
 
-## Two `result` fields commands add
+## `result` fields commands add
 
 - **`analyze --project` adds `result.session`**: `{project, was_open, closed}`, plus `open_issues: true` when the project loaded with non-fatal complaints. `closed: false` means the bracketed session left the project open in the IDE — every such document also carries a `session_not_closed` note, and a clean analyze is promoted to exit 4. Do not edit project files on disk while `closed` is `false`.
 - **`reload` adds `result.mechanism`** and a few related fields.
@@ -75,6 +75,22 @@ The IDE's own shapes are awkward, so `xojoctl` normalizes them.
     - **`item_reload_full_fallback`**: some target could not be reloaded on its own, so the whole project was. Its `targets[].reason` gives why: `xml_external`, `manifest` (the `.xojo_project` was among the files), or `not_in_ide` (the manifest on disk names an item the IDE's copy does not have yet).
     - **`reload_keeper_project`**: the fallback held a placeholder project open, because the IDE quits when its last project closes.
   - A Reload Project on a project saved by an older IDE comes back as `outcome: "open_errors"` with exit 0 and an `IDE Version Conflict` warning in `diagnostics`. This is the same result `open` gives for that project.
+- **`agentic` adds `result.state`** and the fields that explain it.
+  - `result.state` is `"on"` or `"off"`, the front project's Agentic Mode after the command. `result.state_source` is `"agent_files"`: the IDE has no getter, so the state is read from whether turning it on wrote the agent files.
+  - `result.requested` is `"on"`, `"off"`, or `"toggle"`.
+  - `result.toggles` counts the toggles sent: 1, or 2 when the first went the wrong way.
+  - `result.path` is the front project's full path.
+  - `result.files` lists every agent file the IDE wrote, as `{name, path, existed, action}`. `action` is one of five values:
+    - `"restored"`: the IDE overwrote the file and `xojoctl` put the original back.
+    - `"unchanged"`: the IDE rewrote the file with the content it already had.
+    - `"created"`: the file did not exist before; the IDE's version is left in place.
+    - `"kept_xojo_version"`: `--keep-agent-files` left the IDE's version over the original.
+    - `"restore_failed"`: the original could not be written back. The entry adds `backup`, the path of a copy in the temp folder, and `error`, and the command fails.
+  - Five notes can accompany it:
+    - **`agentic_per_project`**: always given; the mode covers the front project only.
+    - **`agentic_toggled_twice`**: the first toggle went away from the requested state.
+    - **`agentic_files_restored`**, **`agentic_files_created`**, and **`agentic_files_kept`**: what happened to the agent files. Each carries `files`, a list of names.
+  - A toggle the IDE refuses comes back with `outcome: "script_error"`, exit 5, and `error.code: "agentic_refused"`. The usual cause is Enable AI Features being off. The state is unchanged.
 
 ## What `error` means
 
@@ -89,7 +105,7 @@ The IDE's own shapes are awkward, so `xojoctl` normalizes them.
 | 2 | Could not connect, or the connection or protocol failed part way through |
 | 3 | Timed out waiting for a reply |
 | 4 | The result is incomplete. The reply could not be interpreted, a build's completion went unconfirmed, or a bracketed `analyze --project` session could not close the project after an otherwise clean analyze — in that case the diagnostics are complete and `result.session.closed` is `false` |
-| 5 | The IDE rejected the script `xojoctl` sent. This is a bug in `xojoctl` |
+| 5 | The IDE rejected the script `xojoctl` sent. This is a bug in `xojoctl`, except for `agentic`, where the IDE refused the toggle (`error.code: "agentic_refused"`) |
 | 6 | No project is open. The IDE answered, but there is nothing to act on |
 | 64 | You used a flag or value the tool does not accept, or asked this IDE for something its version cannot do |
 | 130 | Interrupted (Ctrl-C) before the command finished; the IDE may still be working on it |

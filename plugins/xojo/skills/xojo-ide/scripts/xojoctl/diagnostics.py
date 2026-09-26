@@ -297,6 +297,33 @@ class Note:
         "The IDE quits when its last project closes, so a placeholder "
         "project was held open across the close and reopen, then closed.",
         None)
+    AGENTIC_PER_PROJECT = (
+        "agentic_per_project", "info",
+        "Agentic Mode is set per project, for the front project only. A "
+        "project opened later starts with it off, and it is off again after "
+        "the IDE restarts.", None)
+    AGENTIC_FILES_RESTORED = (
+        "agentic_files_restored", "info",
+        "Turning Agentic Mode on overwrote the project folder's agent "
+        "files with Xojo's own notes. xojoctl put the originals back. "
+        "'files' names them.", None)
+    AGENTIC_FILES_CREATED = (
+        "agentic_files_created", "info",
+        "Turning Agentic Mode on created agent files in the project folder "
+        "that were not there before. They hold Xojo's notes for coding "
+        "agents; delete them, or ignore them in version control, if the "
+        "project should not carry them. 'files' names them.", None)
+    AGENTIC_FILES_KEPT = (
+        "agentic_files_kept", "warning",
+        "Turning Agentic Mode on overwrote existing agent files, and "
+        "--keep-agent-files left Xojo's versions in place. The originals "
+        "are gone unless version control has them. 'files' names them.",
+        None)
+    AGENTIC_TOGGLED_TWICE = (
+        "agentic_toggled_twice", "info",
+        "The first toggle moved Agentic Mode away from the requested state, "
+        "so xojoctl toggled it a second time. There is no way to read the "
+        "state before toggling.", None)
 
 
 def note(spec: Tuple[str, str, str, Optional[str]], **extra: Any) -> Dict[str, Any]:
