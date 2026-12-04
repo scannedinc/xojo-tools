@@ -744,7 +744,8 @@ class LayoutTests(unittest.TestCase):
 
     def test_overloads_sort_by_parameter_type_one_parameter_at_a_time(self) -> None:
         wanted = [
-            # A passing modifier joins the type; Optional and ParamArray do not.
+            # A passing modifier that opens the list joins the type; Optional
+            # and ParamArray never do.
             "Sub Find(value As Boolean)",
             "Sub Find(ByRef value As Integer)",
             "Sub Find(ByRef value As Variant)",
@@ -753,7 +754,8 @@ class LayoutTests(unittest.TestCase):
             "Sub Find(extends value As Timer)",
             "Sub Find(value As Integer, other As String)",
             "Sub Find(Optional flag As Integer, Optional other As WebView)",
-            # An array precedes a scalar of its type, and the count is no key.
+            # An array precedes a scalar of its type, and a list precedes a
+            # longer one that starts the same.
             "Sub Find(values() As String)",
             "Sub Find(value as string)",
             "Private Sub Find(value As String, a As Integer, b As Integer)",
@@ -781,39 +783,65 @@ class LayoutTests(unittest.TestCase):
         found = code_class([method(line) for line in reversed(wanted)])
         self.assertEqual(declarations(self.layout(found)[0]), wanted)
 
+    def test_overloads_compare_their_parameter_lists_as_one_string(self) -> None:
+        declare = 'Declare Sub Look Lib "c" ({})'
+        for wanted in (
+            # A default is part of the key, its value included.
+            ["Sub Run(value As Integer = 0)", "Sub Run(value As Integer)"],
+            ["Sub Run(value As Integer = 1)", "Sub Run(value As Integer = 2)"],
+            ['Sub Run(value As String = "")', "Sub Run(values() As String)"],
+            [
+                "Sub Run(first As Integer, second As Double = 1.0, third As Boolean = True)",
+                "Sub Run(first As Integer, second As Double)",
+            ],
+            ['Sub Run(title As String = "a, b=c", flag As Boolean)', "Sub Run(title As Variant)"],
+            # Assigns joins the type only as the first word of the list.
+            ["Sub Run(Assigns value As Variant)", "Sub Run(value As Boolean)"],
+            ["Sub Run(Assigns value As Variant)", "Sub Run(value As Color)"],
+            ["Sub Run(key As String, value As Boolean)", "Sub Run(key As String, Assigns value As Variant)"],
+            # A passing modifier after the first parameter is no part of the key.
+            ["Sub Run(first As Integer, second As Color)", "Sub Run(first As Integer, ByRef second As Variant)"],
+            ["Sub Run(first As Integer, ByRef second As Auto)", "Sub Run(first As Integer, second As Boolean)"],
+            ["Sub Run(first As Integer, second As Color)", "Sub Run(first As Integer, ByVal second As Variant)"],
+            # Only the first modifier word of the first parameter counts.
+            [
+                "Sub Run(Extends value As Int64, extra As Integer)",
+                "Sub Run(Extends ByRef value As Int64, extra As String)",
+            ],
+            # An external method follows the same rule.
+            [declare.format("handle As Ptr, value As CString"), declare.format("handle As Ptr, ByRef value As UInt32")],
+        ):
+            with self.subTest(wanted=wanted):
+                items = [
+                    method(line).replace("Method", "ExternalMethod").replace("\t\tEnd Sub\n", "")
+                    if line.startswith("Declare")
+                    else method(line)
+                    for line in wanted
+                ]
+                self.assert_untouched(code_class(items))
+                formatted, codes = self.layout(code_class(list(reversed(items))))
+                self.assertEqual(formatted, code_class(items))
+                self.assertEqual(codes, ["XJT103"])
+
     def test_overloads_with_an_unestablished_order_stay_as_found(self) -> None:
         for group in (
-            # An Assigns marker, whichever overload returns a value.
-            ["Function Value(key As String) As String", "Sub Value(key As String, Assigns v As String)"],
-            ["Sub Value(Assigns v As String)", "Function Value() As String"],
             # Return types that differ only by case.
             ["Function Size() As integer", "Function Size() As Integer"],
             ["Function Size() As Integer", "Function Size() As integer"],
             # An array return type beside a scalar one.
             ["Function Rows() As String()", "Function Rows() As String"],
             ["Function Rows() As String", "Function Rows() As String()"],
-            # A passing modifier after the first parameter, or two on the first.
-            ["Sub Read(count As Integer, data As TextEncoding)", "Sub Read(count As Integer, ByRef tag As UInt8)"],
-            ["Sub Read(count As Integer, ByRef tag As UInt8)", "Sub Read(count As Integer, data As TextEncoding)"],
-            ["Sub Bits(Extends ByRef value As Int64)", "Sub Bits(Extends value As Int32)"],
-            ["Sub Bits(Extends value As Int32)", "Sub Bits(Extends ByRef value As Int64)"],
-            # A default value.
-            ["Sub Play(index As Integer = -1, paused As Boolean = False)", "Sub Play(index As Integer)"],
-            ["Sub Play(title As String = \"a, b\")", "Sub Play(index As Integer)"],
+            # Parameters that tie apart from an Assigns marker.
+            ["Function Value(key As String, v As Double) As Double", "Sub Value(key As String, Assigns v As Double)"],
+            ["Sub Value(key As String, Assigns v As Double)", "Function Value(key As String, v As Double) As Double"],
+            # A parameter list that cannot be read.
+            ["Sub Odd(value)", "Sub Odd(Assigns value As Variant)"],
         ):
             with self.subTest(group=group):
                 self.assert_untouched(code_class([method(line) for line in group]))
-        declare = (
-            "\t#tag ExternalMethod, Flags = &h0\n"
-            '\t\tDeclare Sub Look Lib "c" ({})\n'
-            "\t#tag EndExternalMethod\n"
-        )
-        self.assert_untouched(
-            code_class([declare.format("p As Ptr"), declare.format("ByRef p As Int32")])
-        )
 
     def test_an_unestablished_group_still_takes_its_place_by_name(self) -> None:
-        group = ["Sub Value(Assigns v As String)", "Function Value() As String"]
+        group = ["Function Size() As integer", "Function Size() As Integer"]
         found = code_class([method(line) for line in group + ["Sub Alpha()"]])
         self.assertEqual(
             declarations(self.layout(found)[0]), ["Sub Alpha()"] + group
@@ -840,8 +868,8 @@ class LayoutTests(unittest.TestCase):
             [body("Hook, Flags = &h0", "Event Changed()"),
              body("Hook, Flags = &h0", "Event Saved(ok As Boolean)")],
             [constant("kAlpha"), constant("kBeta")],
-            [tagged("Enum", "Colors"), tagged("Enum", "Shapes")],
             [tagged("Structure", "Point"), tagged("Structure", "Rect")],
+            [tagged("Enum", "Colors"), tagged("Enum", "Shapes")],
         ]
         wanted = code_class(*sections)
         self.assert_untouched(wanted)
@@ -850,17 +878,52 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(formatted, wanted)
         self.assertEqual(codes, ["XJT103"] * len(sections))
 
-    def test_section_order_using_and_view_behavior_stay_as_found(self) -> None:
+    def test_sections_stand_in_the_formats_order(self) -> None:
+        def tagged(kind: str, name: str) -> str:
+            return f"\t#tag {kind}, Name = {name}, Flags = &h0\n\t\tA\n\t#tag End{kind}\n"
+
+        def body(kind: str, declaration: str) -> str:
+            closer = kind.split(",")[0]
+            return f"\t#tag {kind}\n\t\t{declaration}\n\t#tag End{closer}\n"
+
+        # Using and ViewBehavior items keep the order they are found in.
         using = "\t#tag Using, Name = {}\n\t#tag EndUsing\n"
-        self.assert_untouched(
-            code_class(
-                [constant("kOne")],
-                [stored("Value")],
-                [method("Sub Run()")],
-                [using.format("Zed"), using.format("Alpha")],
-                [VIEW_BEHAVIOR],
-            )
+        sections = [
+            [body("Event", "Sub Opening()")],
+            [body("MenuHandler", "Function EditCopy() As Boolean Handles EditCopy.Action")],
+            [method("Sub Run()")],
+            [body("Hook, Flags = &h0", "Event Changed()")],
+            [note("About")],
+            [stored("Value")],
+            [constant("kOne")],
+            [tagged("Structure", "Point")],
+            [tagged("Enum", "Colors")],
+            [using.format("Zed"), using.format("Alpha")],
+            [VIEW_BEHAVIOR],
+        ]
+        wanted = code_class(*sections)
+        self.assert_untouched(wanted)
+        formatted, codes = self.layout(code_class(*reversed(sections)))
+        self.assertEqual(formatted, wanted)
+        self.assertEqual(codes.count("XJT105"), len(sections) - 1)
+
+        found = code_class([stored("Value")], [method("Sub Run()")], [VIEW_BEHAVIOR])
+        self.assertEqual(
+            [issue.message for issue in xojo_lint.plan_layout(found)[1]],
+            ["the method section is out of order; it belongs first in its code region"],
         )
+        found = code_class([method("Sub Run()")], [constant("kOne")], [stored("Value")])
+        self.assertEqual(
+            [(issue.line, issue.message) for issue in xojo_lint.plan_layout(found)[1]],
+            [(13, "the property section is out of order; it belongs after the method section")],
+        )
+
+    def test_a_new_section_at_the_end_moves_to_its_place(self) -> None:
+        wanted = code_class([method("Sub Run()")], [stored("Value")], [VIEW_BEHAVIOR])
+        appended = code_class([stored("Value")], [VIEW_BEHAVIOR]).replace(
+            "End Class", method("Sub Run()") + "End Class"
+        )
+        self.assertEqual(self.layout(appended)[0], wanted)
 
     def test_blank_lines_are_one_within_a_section_and_two_between(self) -> None:
         wanted = code_class(

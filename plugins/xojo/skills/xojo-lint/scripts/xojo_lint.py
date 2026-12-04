@@ -254,8 +254,24 @@ ITEM_SECTIONS = {
     "Using": "using",
     "ViewBehavior": "view behavior",
 }
-# Sections that keep the order they are found in.
+# The order the sections of a code region stand in.
+SECTION_ORDER = (
+    "event",
+    "menu handler",
+    "method",
+    "event definition",
+    "note",
+    "property",
+    "constant",
+    "structure",
+    "enum",
+    "using",
+    "view behavior",
+)
+# Sections whose items keep the order they are found in.
 UNSORTED_SECTIONS = {"using", "view behavior"}
+# Modifiers that join the type when they open a parameter list.
+LEADING_MODIFIERS = {"assigns", "byref", "byval", "extends"}
 METADATA_NAMED_TAGS = {"Constant", "Enum", "Note", "Structure"}
 # Designer families whose Begin blocks state properties in name order. Menus,
 # toolbars, build steps, layouts and connections use fixed sequences instead.
@@ -1254,8 +1270,7 @@ class Item:
     label: str
     declaration: str = ""
     name_key: str | None = None
-    # Parameter and return keys, when the declaration is one the overload
-    # rule is established for.
+    # None when the declaration's parameters cannot be read.
     overload_key: tuple | None = None
 
 
@@ -1317,22 +1332,23 @@ def strip_attributes(text: str) -> str | None:
 
 
 def split_parameters(text: str) -> tuple[list[str], str] | None:
-    """The parameters of the first parenthesized list, and what follows it."""
-    start = text.find("(")
-    if start < 0:
-        return None
+    """The parameters of the first parenthesized list, and what follows it.
+
+    Commas inside parentheses or string literals do not separate parameters.
+    """
     depth = 0
     quoted = False
     parts: list[str] = []
     current: list[str] = []
-    for index in range(start, len(text)):
-        char = text[index]
+    for index, char in enumerate(text):
         if char == '"':
             quoted = not quoted
+        if depth == 0:
+            if char == "(" and not quoted:
+                depth = 1
+            continue
         if not quoted and char == "(":
             depth += 1
-            if depth == 1:
-                continue
         elif not quoted and char == ")":
             depth -= 1
             if depth == 0:
@@ -1348,39 +1364,61 @@ def split_parameters(text: str) -> tuple[list[str], str] | None:
     return None
 
 
-def overload_key(word: str, rest: str) -> tuple | None:
-    """Parameter types, then return type. None where the order is not
-    established: a default value, an `Assigns` parameter, a passing modifier
-    after the first parameter, or two modifiers on the first.
+def split_default(parameter: str) -> tuple[str, str | None]:
+    """A parameter's declaration and its default, cut at the first `=`
+    outside a string literal.
+    """
+    quoted = False
+    for index, char in enumerate(parameter):
+        if char == '"':
+            quoted = not quoted
+        elif char == "=" and not quoted:
+            return parameter[:index].strip(), parameter[index + 1 :].strip()
+    return parameter.strip(), None
+
+
+def overload_key(word: str, rest: str) -> tuple[str, tuple[int, str], tuple] | None:
+    """What places an overload among the others of its name.
+
+    The parameter list compares as one string: each parameter's type, `()`
+    for an array and ` = ` with its default, joined by `, ` and closed by
+    `)`. Names are left out, and so is every modifier except a passing
+    modifier or `Assigns` that is the first word of the list. The return
+    type breaks a tie, a Sub first. The last value records which parameters
+    are marked `Assigns`.
     """
     split = split_parameters(rest)
     if split is None:
         return None
     parameters, after = split
-    keys: list[tuple[str, int]] = []
-    for parameter in parameters:
-        match = PARAMETER_RE.match(parameter)
-        if not match or "=" in parameter or '"' in parameter:
+    pieces: list[str] = []
+    assigns: list[bool] = []
+    for position, parameter in enumerate(parameters):
+        declaration, default = split_default(parameter)
+        match = PARAMETER_RE.match(declaration)
+        if not match:
             return None
         modifiers = [value.casefold() for value in match.group("modifiers").split()]
-        if "assigns" in modifiers:
-            return None
-        passing = [value for value in modifiers if value in ("byref", "byval", "extends")]
-        if (keys and passing) or len(modifiers) > 1:
-            return None
         type_name = re.sub(r"\s+", "", match.group("type"))
         is_array = bool(match.group("array"))
         if type_name.endswith(")") and "(" in type_name:
             type_name = type_name[: type_name.index("(")]
             is_array = True
-        keys.append((order_key(" ".join(passing + [type_name])), 0 if is_array else 1))
+        piece = type_name + ("()" if is_array else "")
+        if default is not None:
+            piece += " = " + default
+        if position == 0 and modifiers and modifiers[0] in LEADING_MODIFIERS:
+            piece = modifiers[0] + " " + piece
+        pieces.append(piece)
+        assigns.append("assigns" in modifiers)
+    parameter_key = order_key(", ".join(pieces) + ")")
     if word.casefold() != "function":
-        return (tuple(keys), (0, ""))
+        return (parameter_key, (0, ""), tuple(assigns))
     match = RETURN_TYPE_RE.match(after)
     if not match:
         return None
     type_name = re.sub(r"\s+", "", match.group("type"))
-    return (tuple(keys), (1, order_key(type_name)))
+    return (parameter_key, (1, order_key(type_name)), tuple(assigns))
 
 
 def declaration_line(region: Region, bodies: Sequence[str]) -> str | None:
@@ -1423,8 +1461,7 @@ def read_item(region: Region, bodies: Sequence[str]) -> Item:
         item.name_key = order_key(match.group("name"))
         item.label = f"{region.kind} {match.group('name')}"
         item.declaration = text
-        if region.kind != "ExternalMethod":
-            item.overload_key = overload_key(match.group("word"), match.group("rest"))
+        item.overload_key = overload_key(match.group("word"), match.group("rest"))
     return item
 
 
@@ -1442,8 +1479,28 @@ def sort_section(items: list[Item]) -> list[Item]:
             stop += 1
         group = ordered[start:stop]
         if len(group) > 1 and all(item.overload_key is not None for item in group):
-            group.sort(key=lambda item: item.overload_key)
-        result.extend(group)
+            result.extend(sort_overloads(group))
+        else:
+            result.extend(group)
+        start = stop
+    return result
+
+
+def sort_overloads(group: list[Item]) -> list[Item]:
+    """Parameter order, then return type among overloads whose parameters
+    tie. A tie that differs in which parameters are `Assigns` stays as found.
+    """
+    group = sorted(group, key=lambda item: item.overload_key[0])
+    result: list[Item] = []
+    start = 0
+    while start < len(group):
+        stop = start + 1
+        while stop < len(group) and group[stop].overload_key[0] == group[start].overload_key[0]:
+            stop += 1
+        tied = group[start:stop]
+        if len({item.overload_key[2] for item in tied}) == 1:
+            tied.sort(key=lambda item: item.overload_key[1])
+        result.extend(tied)
         start = stop
     return result
 
@@ -1526,10 +1583,28 @@ def layout_code_region(
             if group is not anchors[group[0].section]
             for item in group
         }
+        found_sections = [
+            group for group in groups if group is anchors[group[0].section]
+        ]
+        wanted_sections = sorted(
+            found_sections, key=lambda group: SECTION_ORDER.index(group[0].section)
+        )
+        for position, rank in out_of_order(found_sections, wanted_sections):
+            section = found_sections[position][0].section
+            where = (
+                f"after the {wanted_sections[rank - 1][0].section} section"
+                if rank
+                else "first in its code region"
+            )
+            issues.append(
+                LayoutIssue(
+                    found_sections[position][0].region.start + 1,
+                    "XJT105",
+                    f"the {section} section is out of order; it belongs {where}",
+                )
+            )
         wanted: list[Item] = []
-        for group in groups:
-            if group is not anchors[group[0].section]:
-                continue
+        for group in wanted_sections:
             members = [item for item in run if item.section == group[0].section]
             ordered = sort_section(members)
             wanted.extend(ordered)
