@@ -59,7 +59,7 @@ Xojo writes the items of a file in a fixed order, and `check` warns when a file 
 
 `format` repairs all five. It moves a whole item, a whole section, or a whole property line and changes nothing inside one. It never moves an item to another section.
 
-Some content has no name order, and neither command touches it: the event handlers of a control (the regions inside `#tag Events`), menu items, toolbar buttons, build steps, iOS layouts, database connections, `#tag Using` regions, and the `Type` line that leads a report band. Overloads keep the order they have when their parameter lists tie and their return types differ only by letter case, or only one of them marks a parameter `Assigns`. An item or block that holds a line the tool does not recognize also stays as it is.
+Some content has no name order, and neither command touches it: the event handlers of a control (the regions inside `#tag Events`), menu items, toolbar buttons, build steps, iOS layouts, database connections, `#tag Using` regions, and the `Type` line that leads a report band. Overloads whose parameter lists and return types are both the same keep the order they have. An item or block that holds a line the tool does not recognize also stays as it is.
 
 ## Scope
 
