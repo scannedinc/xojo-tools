@@ -39,3 +39,5 @@ All three `Type` values occur with each current platform value. `Platform=0` als
 For `Platform=2`, the provider is carried by `Name`, not by a separate iOS or Android platform number. Both project families can contain Apple names and `Android|...` names, and both serialize with `Platform=2`.
 
 A group can contain several records for different platforms, all contributing to the one `CodeName` symbol. For example, one group pairs an iOS named color record with a fixed fallback record. The `.xojo_project` manifest references the file as one `ColorAsset` item, and code uses the group `CodeName`.
+
+A `ColorAsset` item is observed to raise an iOS project's `MinIDEVersion` from `20140300` to `20190300`, and to leave it at `20190200` in a `Mobile` (Android) project, at `20200200` in a `Web2` project, and at `20210300` in a `Desktop` project whose application class is a subclass of `DesktopApplication`. See the [`.xojo_project` header](xojo-project.md#header).
