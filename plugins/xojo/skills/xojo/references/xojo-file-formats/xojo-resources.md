@@ -68,6 +68,8 @@ Manifest settings such as `AppIcon=Project.xojo_resources;&h0` and file type `Do
 
 Validate a selector by seeking to that offset and requiring the `ICNS` magic. Do not treat it as an ordinal or project item ID.
 
+Every `AppIcon` and `DocIcon` value in a project states the same bare file name, without a folder path, and the resources file it names lies beside the manifest. Whether a `DocIcon` in a file type set stored in a subfolder is resolved against that subfolder or against the manifest's folder is not established. The name need not match the manifest's own, so a reader takes it from an `AppIcon` or `DocIcon` value rather than deriving it. The observed name is ordinarily the manifest's file name with `.xojo_project` removed and, if a `.` remains, shortened to the text before that `.`: `Example 2.0.xojo_project` refers to `Example 2.xojo_resources`, and its UI-state sidecar is `.Example 2.xojo_uistate`. Where the name is shortened when more than one `.` remains is not established. In observed resources files, every record that a `DocIcon` value selects precedes the record that `AppIcon` selects. How each state of a file type's document icon maps to a `DocIcon` value and to an RbBF `Icon` group is described in [xojo-filetypeset.md](xojo-filetypeset.md).
+
 If a binary editor must preserve a file, validate every boundary:
 
 1. top-level magic is `ICNS`;
