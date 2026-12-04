@@ -325,7 +325,9 @@ PARAMETER_RE = re.compile(
     r"(?P<name>[^\s(]+?)\s*(?P<array>\([^)]*\))?\s+As\s+(?P<type>.+)$",
     re.I,
 )
-RETURN_TYPE_RE = re.compile(r"^\s*As\s+(?P<type>[^\s(]+(?:\s*\.\s*[^\s(]+)*)", re.I)
+RETURN_TYPE_RE = re.compile(
+    r"^\s*As\s+(?P<type>[^\s(]+(?:\s*\.\s*[^\s(]+)*)\s*(?P<array>\()?", re.I
+)
 
 
 @dataclass(frozen=True)
@@ -1377,22 +1379,20 @@ def split_default(parameter: str) -> tuple[str, str | None]:
     return parameter.strip(), None
 
 
-def overload_key(word: str, rest: str) -> tuple[str, tuple[int, str], tuple] | None:
+def overload_key(word: str, rest: str) -> tuple[str, str] | None:
     """What places an overload among the others of its name.
 
     The parameter list compares as one string: each parameter's type, `()`
     for an array and ` = ` with its default, joined by `, ` and closed by
     `)`. Names are left out, and so is every modifier except a passing
     modifier or `Assigns` that is the first word of the list. The return
-    type breaks a tie, a Sub first. The last value records which parameters
-    are marked `Assigns`.
+    type breaks a tie, also as text: a Sub has none and so comes first.
     """
     split = split_parameters(rest)
     if split is None:
         return None
     parameters, after = split
     pieces: list[str] = []
-    assigns: list[bool] = []
     for position, parameter in enumerate(parameters):
         declaration, default = split_default(parameter)
         match = PARAMETER_RE.match(declaration)
@@ -1410,15 +1410,14 @@ def overload_key(word: str, rest: str) -> tuple[str, tuple[int, str], tuple] | N
         if position == 0 and modifiers and modifiers[0] in LEADING_MODIFIERS:
             piece = modifiers[0] + " " + piece
         pieces.append(piece)
-        assigns.append("assigns" in modifiers)
     parameter_key = order_key(", ".join(pieces) + ")")
     if word.casefold() != "function":
-        return (parameter_key, (0, ""), tuple(assigns))
+        return (parameter_key, "")
     match = RETURN_TYPE_RE.match(after)
     if not match:
         return None
     type_name = re.sub(r"\s+", "", match.group("type"))
-    return (parameter_key, (1, order_key(type_name)), tuple(assigns))
+    return (parameter_key, order_key(type_name + ("()" if match.group("array") else "")))
 
 
 def declaration_line(region: Region, bodies: Sequence[str]) -> str | None:
@@ -1479,28 +1478,8 @@ def sort_section(items: list[Item]) -> list[Item]:
             stop += 1
         group = ordered[start:stop]
         if len(group) > 1 and all(item.overload_key is not None for item in group):
-            result.extend(sort_overloads(group))
-        else:
-            result.extend(group)
-        start = stop
-    return result
-
-
-def sort_overloads(group: list[Item]) -> list[Item]:
-    """Parameter order, then return type among overloads whose parameters
-    tie. A tie that differs in which parameters are `Assigns` stays as found.
-    """
-    group = sorted(group, key=lambda item: item.overload_key[0])
-    result: list[Item] = []
-    start = 0
-    while start < len(group):
-        stop = start + 1
-        while stop < len(group) and group[stop].overload_key[0] == group[start].overload_key[0]:
-            stop += 1
-        tied = group[start:stop]
-        if len({item.overload_key[2] for item in tied}) == 1:
-            tied.sort(key=lambda item: item.overload_key[1])
-        result.extend(tied)
+            group.sort(key=lambda item: item.overload_key)
+        result.extend(group)
         start = stop
     return result
 

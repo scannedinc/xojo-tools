@@ -772,16 +772,23 @@ class LayoutTests(unittest.TestCase):
             [issue.message for issue in xojo_lint.plan_layout(found)[1]],
         )
 
-    def test_tied_overloads_sort_by_return_type_with_a_sub_first(self) -> None:
-        wanted = [
-            "Sub Convert()",
-            "Function Convert() As Double",
-            "Function Convert() As Int64",
-            "Function Convert() As String",
-        ]
-        self.assert_untouched(code_class([method(line) for line in wanted]))
-        found = code_class([method(line) for line in reversed(wanted)])
-        self.assertEqual(declarations(self.layout(found)[0]), wanted)
+    def test_tied_overloads_sort_by_return_type_as_text(self) -> None:
+        for wanted in (
+            ["Sub Convert()", "Function Convert() As Double", "Function Convert() As Int64"],
+            # Without regard to case.
+            ["Function Size() As alpha", "Function Size() As Zeta"],
+            # A scalar return precedes an array return, unlike a parameter.
+            ["Function Rows() As String", "Function Rows() As String()"],
+            # An Assigns marker on a later parameter does not hold a pair back.
+            [
+                "Sub Value(key As String, Assigns value As Variant)",
+                "Function Value(key As String, fallback As Variant) As Variant",
+            ],
+        ):
+            with self.subTest(wanted=wanted):
+                self.assert_untouched(code_class([method(line) for line in wanted]))
+                found = code_class([method(line) for line in reversed(wanted)])
+                self.assertEqual(declarations(self.layout(found)[0]), wanted)
 
     def test_overloads_compare_their_parameter_lists_as_one_string(self) -> None:
         declare = 'Declare Sub Look Lib "c" ({})'
@@ -823,25 +830,19 @@ class LayoutTests(unittest.TestCase):
                 self.assertEqual(formatted, code_class(items))
                 self.assertEqual(codes, ["XJT103"])
 
-    def test_overloads_with_an_unestablished_order_stay_as_found(self) -> None:
+    def test_overloads_that_truly_tie_stay_as_found(self) -> None:
         for group in (
-            # Return types that differ only by case.
-            ["Function Size() As integer", "Function Size() As Integer"],
-            ["Function Size() As Integer", "Function Size() As integer"],
-            # An array return type beside a scalar one.
-            ["Function Rows() As String()", "Function Rows() As String"],
-            ["Function Rows() As String", "Function Rows() As String()"],
-            # Parameters that tie apart from an Assigns marker.
-            ["Function Value(key As String, v As Double) As Double", "Sub Value(key As String, Assigns v As Double)"],
-            ["Sub Value(key As String, Assigns v As Double)", "Function Value(key As String, v As Double) As Double"],
-            # A parameter list that cannot be read.
+            ["Sub Fill(data() As Pair)", "Sub Fill(ParamArray data() As Pair)"],
+            ["Sub Fill(ParamArray data() As Pair)", "Sub Fill(data() As Pair)"],
+            ["Function Size(a As Integer) As Integer", "Function Size(b As integer) As INTEGER"],
+            # A parameter list that cannot be read holds its whole group.
             ["Sub Odd(value)", "Sub Odd(Assigns value As Variant)"],
         ):
             with self.subTest(group=group):
                 self.assert_untouched(code_class([method(line) for line in group]))
 
-    def test_an_unestablished_group_still_takes_its_place_by_name(self) -> None:
-        group = ["Function Size() As integer", "Function Size() As Integer"]
+    def test_a_tied_group_still_takes_its_place_by_name(self) -> None:
+        group = ["Sub Fill(ParamArray data() As Pair)", "Sub Fill(data() As Pair)"]
         found = code_class([method(line) for line in group + ["Sub Alpha()"]])
         self.assertEqual(
             declarations(self.layout(found)[0]), ["Sub Alpha()"] + group
