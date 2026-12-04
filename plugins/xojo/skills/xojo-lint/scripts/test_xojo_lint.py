@@ -752,7 +752,7 @@ class LayoutTests(unittest.TestCase):
             "Sub Find(value As Double)",
             "Sub Find(extends value As Timer)",
             "Sub Find(value As Integer, other As String)",
-            "Sub Find(Optional flag As Integer, other As WebView)",
+            "Sub Find(Optional flag As Integer, Optional other As WebView)",
             # An array precedes a scalar of its type, and the count is no key.
             "Sub Find(values() As String)",
             "Sub Find(value as string)",
@@ -792,6 +792,11 @@ class LayoutTests(unittest.TestCase):
             # An array return type beside a scalar one.
             ["Function Rows() As String()", "Function Rows() As String"],
             ["Function Rows() As String", "Function Rows() As String()"],
+            # A passing modifier after the first parameter, or two on the first.
+            ["Sub Read(count As Integer, data As TextEncoding)", "Sub Read(count As Integer, ByRef tag As UInt8)"],
+            ["Sub Read(count As Integer, ByRef tag As UInt8)", "Sub Read(count As Integer, data As TextEncoding)"],
+            ["Sub Bits(Extends ByRef value As Int64)", "Sub Bits(Extends value As Int32)"],
+            ["Sub Bits(Extends value As Int32)", "Sub Bits(Extends ByRef value As Int64)"],
             # A default value.
             ["Sub Play(index As Integer = -1, paused As Boolean = False)", "Sub Play(index As Integer)"],
             ["Sub Play(title As String = \"a, b\")", "Sub Play(index As Integer)"],
@@ -1077,7 +1082,7 @@ class LayoutTests(unittest.TestCase):
             [issue.message for issue in xojo_lint.plan_layout(found)[1]],
         )
 
-    def test_a_report_keeps_type_and_compatibility_ahead_of_the_rest(self) -> None:
+    def test_a_report_band_keeps_type_ahead_of_the_rest(self) -> None:
         report = (
             "#tag Report\n"
             "Begin Report NameReport\n"
@@ -1097,8 +1102,10 @@ class LayoutTests(unittest.TestCase):
             "#tag EndReport\n"
         )
         self.assert_untouched(report)
-        # A leading Compatibility stays first even ahead of an earlier name.
-        self.assert_untouched(report.replace("   Units  ", "   Alpha  "))
+        # Compatibility has no place of its own: it sorts by name.
+        self.assertEqual(
+            self.layout(report.replace("   Units  ", "   Alpha  "))[1], ["XJB101"]
+        )
         # A band whose Type is not first is not one this model can place.
         lines = report.splitlines(keepends=True)
         self.assert_untouched("".join(lines[:6] + [lines[7], lines[6]] + lines[8:]))

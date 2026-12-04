@@ -1350,7 +1350,8 @@ def split_parameters(text: str) -> tuple[list[str], str] | None:
 
 def overload_key(word: str, rest: str) -> tuple | None:
     """Parameter types, then return type. None where the order is not
-    established: a default value or an `Assigns` parameter.
+    established: a default value, an `Assigns` parameter, a passing modifier
+    after the first parameter, or two modifiers on the first.
     """
     split = split_parameters(rest)
     if split is None:
@@ -1364,12 +1365,14 @@ def overload_key(word: str, rest: str) -> tuple | None:
         modifiers = [value.casefold() for value in match.group("modifiers").split()]
         if "assigns" in modifiers:
             return None
+        passing = [value for value in modifiers if value in ("byref", "byval", "extends")]
+        if (keys and passing) or len(modifiers) > 1:
+            return None
         type_name = re.sub(r"\s+", "", match.group("type"))
         is_array = bool(match.group("array"))
         if type_name.endswith(")") and "(" in type_name:
             type_name = type_name[: type_name.index("(")]
             is_array = True
-        passing = [value for value in modifiers if value in ("byref", "byval", "extends")]
         keys.append((order_key(" ".join(passing + [type_name])), 0 if is_array else 1))
     if word.casefold() != "function":
         return (tuple(keys), (0, ""))
@@ -1625,9 +1628,6 @@ def layout_block(
         # A report band states Type first, outside the name order.
         if keys[0] != "Type" or keys.count("Type") > 1:
             return None
-        pinned = 1
-    elif keys[0] == "Compatibility":
-        # A report root states Compatibility first; other roots sort it.
         pinned = 1
     # Positions are wrapped in lists so equal keys stay distinct entries.
     found = [[position] for position in range(pinned, len(indexes))]
