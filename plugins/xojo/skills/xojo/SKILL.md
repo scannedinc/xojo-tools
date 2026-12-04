@@ -226,13 +226,23 @@ The Xojo IDE writes and reads `.xojo_code`, `.xojo_window`, and the other files 
 
 - Follow the file format strictly, as documented in `references/xojo-file-formats/`. Do not add XML-style comments. Do not add any style or structure that the format does not define.
 - Preserve unknown tags, keys, and values. Never invent or renumber project item IDs; other files reference them.
+- Keep items in the order the format defines. The IDE sorts a file only when it rewrites that file, so an item left out of place stays there. The exact comparison is in `references/xojo-file-formats/shared-text-grammar.md`, sections "Item order inside a code region", "Blank lines between regions", and "Property order inside a `Begin` block".
+  - Put a new method, property, constant, or other item at its sorted position inside the section for its kind. Do not put it at the end of the file or next to related code. Names compare without regard to case, and an underscore sorts after every letter: `MakeObject` comes before `m_color`.
+  - Items are grouped in sections by kind. Stored and computed properties are one section. Methods, external methods, and delegates are another. If the section for a new item is missing, create it; the references do not define the order of the sections, so copy the order from another file of the project.
+  - Use one blank line between two items of a section and two blank lines between sections. Keep the two blank lines that close a code region after its last item; a region that ends with `#tag ViewBehavior` has none.
+  - Overloads go in order of their parameter types, one parameter at a time. `ByRef`, `ByVal`, and `Extends` count as part of the type, and an array comes before a scalar of the same type. Parameter names, `Optional`, `ParamArray`, and scope do not count.
+  - Overloads with the same parameter types go in order of return type, and a `Sub` comes before a `Function`. Two overloads that differ only by an `Assigns` parameter keep the order they have. The bundled reference does not state this rule yet.
+  - `#tag Note` regions go in name order within their own section. The bundled reference does not state this rule yet.
+  - Put a new designer property line at its sorted position in its `Begin` block. Repeated `AutoLayout` lines keep their relative order.
+  - When you rename an item, or change the parameter types of an overload, move it to its new position.
+  - Never reorder the event handlers inside `#tag Events <control-name>`, the fields of a toolbar button or menu item, or build steps. These have no name order.
 - Comments with `//` inside method bodies are acceptable. Use them for clarity. Xojo has no multi-line comment.
 - Do not reference raw file line numbers. The developer views this code in the IDE, where the numbering of the text file has no meaning. Count within the method instead: "lines 5-7 of the MyFunction function".
 - An open IDE does not see disk edits. The IDE keeps the whole project in memory and does not watch the disk, so edits you make while the user has the project open are invisible to it, and an IDE-side save destroys them. The sibling `xojo-ide` skill makes the IDE pick them up: `xojoctl reload --discard` on any release (on IDEs older than Xojo 2026r3 it closes and reopens for you). Reload after every batch of disk edits, also so the user sees your changes as you work.
 
 ## Validating project changes
 
-After creating or editing a project in Xojo Project format, validate it with the `xojo-lint` skill, which ships beside this one. Its `xojo_lint.py` script checks the structure of every `.xojo_*` file and conservatively repairs safe serialization details. Load that skill for the commands and the diagnostic codes. Never format a project the user has designated read-only.
+After creating or editing a project in Xojo Project format, validate it with the `xojo-lint` skill, which ships beside this one. Its `xojo_lint.py` script checks the structure of every `.xojo_*` file, warns about items and designer properties that are out of order, and repairs both together with other safe serialization details. Load that skill for the commands and the diagnostic codes. Never format a project the user has designated read-only.
 
 ## Scope
 

@@ -352,6 +352,8 @@ class XojoLintTests(unittest.TestCase):
             "\t\tSub Run()\r\n"
             "\t\tEnd Sub\r\n"
             "\t#tag EndMethod\r\n"
+            "\r\n"
+            "\r\n"
             "#tag EndClass\r\n"
         ).encode("utf-8")
         self.assertEqual(first, expected)
@@ -606,6 +608,656 @@ class XojoLintTests(unittest.TestCase):
 
 
 @unittest.skipUnless(shutil.which("git"), "git is required for hook tests")
+def method(declaration: str) -> str:
+    closer = "End " + ("Function" if "Function " in declaration else "Sub")
+    return (
+        "\t#tag Method, Flags = &h0\n"
+        f"\t\t{declaration}\n"
+        f"\t\t{closer}\n"
+        "\t#tag EndMethod\n"
+    )
+
+
+def stored(name: str) -> str:
+    return f"\t#tag Property, Flags = &h0\n\t\t{name} As Integer\n\t#tag EndProperty\n"
+
+
+def computed(name: str) -> str:
+    return (
+        "\t#tag ComputedProperty, Flags = &h0\n"
+        "\t\t#tag Getter\n"
+        "\t\t\tGet\n"
+        "\t\t\t  Return 1\n"
+        "\t\t\tEnd Get\n"
+        "\t\t#tag EndGetter\n"
+        f"\t\t{name} As Integer\n"
+        "\t#tag EndComputedProperty\n"
+    )
+
+
+def note(name: str) -> str:
+    return f"\t#tag Note, Name = {name}\n\t\tzebra first\n\t\t\n\t\talpha\n\t#tag EndNote\n"
+
+
+def constant(name: str) -> str:
+    return (
+        f"\t#tag Constant, Name = {name}, Type = Double, Dynamic = False, "
+        'Default = \\"1", Scope = Public\n'
+        "\t#tag EndConstant\n"
+    )
+
+
+VIEW_BEHAVIOR = "\t#tag ViewBehavior\n\t#tag EndViewBehavior\n"
+
+
+def code_class(*sections: list[str]) -> str:
+    """A class whose sections are separated the way the format separates them."""
+    body = "\n\n".join("\n".join(section) for section in sections)
+    # A class closes on two blank lines unless ViewBehavior is its last item.
+    closing = "" if sections[-1][-1].startswith("\t#tag ViewBehavior") else "\n\n"
+    return (
+        f"#tag Class\nProtected Class Thing\n{body}{closing}End Class\n#tag EndClass\n"
+    )
+
+
+def declarations(text: str) -> list[str]:
+    """The declaration lines of a file's methods, in file order."""
+    return [
+        line.strip()
+        for line in text.splitlines()
+        if line.strip().startswith(("Sub ", "Function ", "Private Sub ", "Declare "))
+    ]
+
+
+class LayoutTests(unittest.TestCase):
+    def layout(self, text: str) -> tuple[str, list[str]]:
+        """Format the text, and check the properties every format must keep."""
+        formatted, issues = xojo_lint.plan_layout(text)
+        again, remaining = xojo_lint.plan_layout(formatted)
+        self.assertEqual(again, formatted, "format is not idempotent")
+        self.assertEqual(remaining, [], "check is not clean after format")
+        self.assertEqual(
+            sorted(line for line in formatted.splitlines() if line.strip()),
+            sorted(line for line in text.splitlines() if line.strip()),
+            "format changed a line's content",
+        )
+        return formatted, [issue.code for issue in issues]
+
+    def assert_untouched(self, text: str) -> None:
+        self.assertEqual(self.layout(text), (text, []))
+
+    def test_names_sort_without_case_and_underscore_follows_letters(self) -> None:
+        names = [
+            "ExecuteJavascriptXC",
+            "ExecuteJavascript_Result",
+            "MakeObjectFromClassMethod",
+            "m_blackColor",
+            "zeta",
+        ]
+        wanted = code_class([method(f"Sub {name}()") for name in names])
+        self.assert_untouched(wanted)
+        found = code_class([method(f"Sub {name}()") for name in reversed(names)])
+        formatted, codes = self.layout(found)
+        self.assertEqual(formatted, wanted)
+        self.assertEqual(set(codes), {"XJT103"})
+
+    def test_a_misplaced_item_is_named_with_the_item_it_follows(self) -> None:
+        found = code_class([method("Sub Beta()"), method("Sub Gamma()"), method("Sub Alpha()")])
+        issues = xojo_lint.plan_layout(found)[1]
+        self.assertEqual(len(issues), 1)
+        self.assertEqual(issues[0].line, 13)
+        self.assertEqual(
+            issues[0].message,
+            "Method Alpha is out of order; it belongs first in its section",
+        )
+        found = code_class([method("Sub Alpha()"), method("Sub Gamma()"), method("Sub Beta()")])
+        self.assertEqual(
+            xojo_lint.plan_layout(found)[1][0].message,
+            "Method Beta is out of order; it belongs after Method Alpha",
+        )
+
+    def test_stored_and_computed_properties_are_one_section(self) -> None:
+        wanted = code_class([stored("Alpha"), computed("Beta"), stored("Gamma")])
+        self.assert_untouched(wanted)
+        found = code_class([stored("Gamma"), stored("Alpha"), computed("Beta")])
+        self.assertEqual(self.layout(found), (wanted, ["XJT103", "XJT103"]))
+
+    def test_a_delegate_and_a_declare_sort_among_the_methods(self) -> None:
+        delegate = (
+            "\t#tag DelegateDeclaration, Flags = &h0\n"
+            "\t\tDelegate Sub Beta()\n"
+            "\t#tag EndDelegateDeclaration\n"
+        )
+        external = (
+            "\t#tag ExternalMethod, Flags = &h0\n"
+            '\t\tDeclare Sub Delta Lib "c" ()\n'
+            "\t#tag EndExternalMethod\n"
+        )
+        wanted = code_class(
+            [method("Sub Alpha()"), delegate, method("Sub Charlie()"), external]
+        )
+        self.assert_untouched(wanted)
+        found = code_class(
+            [external, method("Sub Charlie()"), delegate, method("Sub Alpha()")]
+        )
+        self.assertEqual(self.layout(found)[0], wanted)
+
+    def test_overloads_sort_by_parameter_type_one_parameter_at_a_time(self) -> None:
+        wanted = [
+            # A passing modifier joins the type; Optional and ParamArray do not.
+            "Sub Find(value As Boolean)",
+            "Sub Find(ByRef value As Integer)",
+            "Sub Find(ByRef value As Variant)",
+            "Sub Find(value As Color)",
+            "Sub Find(value As Double)",
+            "Sub Find(extends value As Timer)",
+            "Sub Find(value As Integer, other As String)",
+            "Sub Find(Optional flag As Integer, other As WebView)",
+            # An array precedes a scalar of its type, and the count is no key.
+            "Sub Find(values() As String)",
+            "Sub Find(value as string)",
+            "Private Sub Find(value As String, a As Integer, b As Integer)",
+            "Sub Find(ParamArray values As Variant)",
+        ]
+        self.assert_untouched(code_class([method(line) for line in wanted]))
+        found = code_class([method(line) for line in reversed(wanted)])
+        formatted, codes = self.layout(found)
+        self.assertEqual(declarations(formatted), wanted)
+        self.assertEqual(set(codes), {"XJT103"})
+        self.assertIn(
+            "Method `Sub Find(value As Boolean)` is out of order; "
+            "it belongs first in its section",
+            [issue.message for issue in xojo_lint.plan_layout(found)[1]],
+        )
+
+    def test_tied_overloads_sort_by_return_type_with_a_sub_first(self) -> None:
+        wanted = [
+            "Sub Convert()",
+            "Function Convert() As Double",
+            "Function Convert() As Int64",
+            "Function Convert() As String",
+        ]
+        self.assert_untouched(code_class([method(line) for line in wanted]))
+        found = code_class([method(line) for line in reversed(wanted)])
+        self.assertEqual(declarations(self.layout(found)[0]), wanted)
+
+    def test_overloads_with_an_unestablished_order_stay_as_found(self) -> None:
+        for group in (
+            # An Assigns marker, whichever overload returns a value.
+            ["Function Value(key As String) As String", "Sub Value(key As String, Assigns v As String)"],
+            ["Sub Value(Assigns v As String)", "Function Value() As String"],
+            # Return types that differ only by case.
+            ["Function Size() As integer", "Function Size() As Integer"],
+            ["Function Size() As Integer", "Function Size() As integer"],
+            # An array return type beside a scalar one.
+            ["Function Rows() As String()", "Function Rows() As String"],
+            ["Function Rows() As String", "Function Rows() As String()"],
+            # A default value.
+            ["Sub Play(index As Integer = -1, paused As Boolean = False)", "Sub Play(index As Integer)"],
+            ["Sub Play(title As String = \"a, b\")", "Sub Play(index As Integer)"],
+        ):
+            with self.subTest(group=group):
+                self.assert_untouched(code_class([method(line) for line in group]))
+        declare = (
+            "\t#tag ExternalMethod, Flags = &h0\n"
+            '\t\tDeclare Sub Look Lib "c" ({})\n'
+            "\t#tag EndExternalMethod\n"
+        )
+        self.assert_untouched(
+            code_class([declare.format("p As Ptr"), declare.format("ByRef p As Int32")])
+        )
+
+    def test_an_unestablished_group_still_takes_its_place_by_name(self) -> None:
+        group = ["Sub Value(Assigns v As String)", "Function Value() As String"]
+        found = code_class([method(line) for line in group + ["Sub Alpha()"]])
+        self.assertEqual(
+            declarations(self.layout(found)[0]), ["Sub Alpha()"] + group
+        )
+
+    def test_notes_sort_by_name_and_keep_their_bodies(self) -> None:
+        wanted = code_class([method("Sub Run()")], [note("About"), note("history"), note("License")])
+        self.assert_untouched(wanted)
+        found = code_class([method("Sub Run()")], [note("License"), note("history"), note("About")])
+        self.assertEqual(self.layout(found), (wanted, ["XJT103", "XJT103"]))
+
+    def test_every_named_kind_sorts_within_its_own_section(self) -> None:
+        def tagged(kind: str, name: str) -> str:
+            return f"\t#tag {kind}, Name = {name}, Flags = &h0\n\t\tB\n\t\tA\n\t#tag End{kind}\n"
+
+        def body(kind: str, declaration: str) -> str:
+            closer = kind.split(",")[0]
+            return f"\t#tag {kind}\n\t\t{declaration}\n\t#tag End{closer}\n"
+
+        sections = [
+            [body("Event", "Sub Closing()"), body("Event", "Sub Opening()")],
+            [body("MenuHandler", "Function EditCopy() As Boolean Handles EditCopy.Action"),
+             body("MenuHandler", "Function FileOpen() As Boolean Handles FileOpen.Action")],
+            [body("Hook, Flags = &h0", "Event Changed()"),
+             body("Hook, Flags = &h0", "Event Saved(ok As Boolean)")],
+            [constant("kAlpha"), constant("kBeta")],
+            [tagged("Enum", "Colors"), tagged("Enum", "Shapes")],
+            [tagged("Structure", "Point"), tagged("Structure", "Rect")],
+        ]
+        wanted = code_class(*sections)
+        self.assert_untouched(wanted)
+        found = code_class(*[list(reversed(section)) for section in sections])
+        formatted, codes = self.layout(found)
+        self.assertEqual(formatted, wanted)
+        self.assertEqual(codes, ["XJT103"] * len(sections))
+
+    def test_section_order_using_and_view_behavior_stay_as_found(self) -> None:
+        using = "\t#tag Using, Name = {}\n\t#tag EndUsing\n"
+        self.assert_untouched(
+            code_class(
+                [constant("kOne")],
+                [stored("Value")],
+                [method("Sub Run()")],
+                [using.format("Zed"), using.format("Alpha")],
+                [VIEW_BEHAVIOR],
+            )
+        )
+
+    def test_blank_lines_are_one_within_a_section_and_two_between(self) -> None:
+        wanted = code_class(
+            [method("Sub Alpha()"), method("Sub Beta()")], [stored("Value")], [VIEW_BEHAVIOR]
+        )
+        found = wanted.replace(
+            "EndMethod\n\n\t#tag Method", "EndMethod\n\t#tag Method"
+        ).replace("EndMethod\n\n\n", "EndMethod\n\t\n\n\n").replace(
+            "EndProperty\n\n\n", "EndProperty\n\n"
+        )
+        formatted, codes = self.layout(found)
+        self.assertEqual(formatted, wanted)
+        self.assertEqual(codes, ["XJF101"] * 3)
+        messages = [issue.message for issue in xojo_lint.plan_layout(found)[1]]
+        self.assertEqual(
+            messages,
+            [
+                "expected 1 blank line before Method Beta (same section), found 0",
+                "expected 2 blank lines before Property Value (new section), found 3",
+                "expected 2 blank lines before ViewBehavior (new section), found 1",
+            ],
+        )
+
+    def test_inserted_blank_lines_use_the_files_line_ending(self) -> None:
+        for ending in ("\r\n", "\r"):
+            wanted = code_class(
+                [method("Sub Alpha()"), method("Sub Beta()")], [stored("Value")]
+            ).replace("\n", ending)
+            found = wanted.replace(ending + ending, ending)
+            self.assertEqual(xojo_lint.plan_layout(found)[0], wanted)
+
+    def test_an_item_apart_from_its_section_rejoins_it(self) -> None:
+        wanted = code_class(
+            [method("Sub Alpha()"), method("Sub Beta()"), method("Sub Gamma()")],
+            [stored("Value")],
+            [VIEW_BEHAVIOR],
+        )
+        found = code_class(
+            [method("Sub Alpha()"), method("Sub Gamma()")],
+            [stored("Value")],
+            [VIEW_BEHAVIOR],
+            [method("Sub Beta()")],
+        )
+        formatted, codes = self.layout(found)
+        self.assertEqual(formatted, wanted)
+        self.assertEqual(codes, ["XJT104"])
+        self.assertEqual(
+            xojo_lint.plan_layout(found)[1][0].message,
+            "Method Beta stands apart from the other method items; "
+            "it belongs after Method Alpha",
+        )
+
+    def test_a_code_region_closes_on_two_blank_lines_or_none(self) -> None:
+        wanted = code_class([method("Sub Alpha()"), method("Sub Beta()")])
+        self.assertTrue(wanted.endswith("#tag EndMethod\n\n\nEnd Class\n#tag EndClass\n"))
+        # A method appended below the closing blank lines.
+        appended = code_class([method("Sub Beta()")]).replace(
+            "End Class", method("Sub Alpha()") + "End Class"
+        )
+        formatted, codes = self.layout(appended)
+        self.assertEqual(formatted, wanted)
+        self.assertEqual(sorted(codes), ["XJF101", "XJF101", "XJT103"])
+        self.assertIn(
+            "expected 2 blank lines after Method Alpha (end of the code region), found 0",
+            [issue.message for issue in xojo_lint.plan_layout(appended)[1]],
+        )
+        with_view = code_class([method("Sub Alpha()")], [VIEW_BEHAVIOR])
+        self.assert_untouched(with_view)
+        padded = with_view.replace("End Class", "\n\nEnd Class")
+        self.assertEqual(self.layout(padded), (with_view, ["XJF101"]))
+
+    def test_a_window_code_region_keeps_its_closing_blank_lines(self) -> None:
+        def window(items: str) -> str:
+            return (
+                "#tag DesktopWindow\nBegin DesktopWindow Window1\nEnd\n"
+                "#tag EndDesktopWindow\n\n#tag WindowCode\n"
+                + items
+                + "#tag EndWindowCode\n\n"
+            )
+
+        wanted = window(method("Sub Alpha()") + "\n" + method("Sub Beta()") + "\n\n")
+        self.assert_untouched(wanted)
+        self.assert_untouched(window(""))
+        appended = window(method("Sub Beta()") + "\n\n" + method("Sub Alpha()"))
+        self.assertEqual(self.layout(appended)[0], wanted)
+
+    def test_an_item_beside_related_code_returns_to_its_section(self) -> None:
+        wanted = code_class(
+            [method("Sub Alpha()"), method("Sub Beta()"), method("Sub Gamma()")],
+            [stored("Count"), stored("Other"), stored("Value")],
+        )
+        # A property between two methods: the larger groups are the sections.
+        between = code_class(
+            [method("Sub Alpha()")],
+            [stored("Count")],
+            [method("Sub Beta()"), method("Sub Gamma()")],
+            [stored("Other"), stored("Value")],
+        )
+        formatted, codes = self.layout(between)
+        self.assertEqual(formatted, wanted)
+        self.assertEqual(codes, ["XJT104", "XJT104"])
+        self.assertEqual(
+            sorted(issue.message for issue in xojo_lint.plan_layout(between)[1]),
+            [
+                "Method Alpha stands apart from the other method items; "
+                "it belongs first in that section",
+                "Property Count stands apart from the other property items; "
+                "it belongs first in that section",
+            ],
+        )
+        # A property ahead of the methods does not pull its section up there.
+        ahead = code_class(
+            [stored("Value")],
+            [method("Sub Alpha()"), method("Sub Beta()"), method("Sub Gamma()")],
+            [stored("Count"), stored("Other")],
+        )
+        self.assertEqual(
+            self.layout(ahead),
+            (
+                code_class(
+                    [method("Sub Alpha()"), method("Sub Beta()"), method("Sub Gamma()")],
+                    [stored("Count"), stored("Other"), stored("Value")],
+                ),
+                ["XJT104"],
+            ),
+        )
+
+    def test_nothing_moves_past_a_line_the_model_does_not_know(self) -> None:
+        unknown = code_class([method("Sub Beta()")]).replace(
+            "End Class", "\t// stray\n" + method("Sub Alpha()") + "\n\nEnd Class"
+        )
+        self.assert_untouched(unknown)
+        future = "\t#tag FutureItem\n\t#tag EndFutureItem\n"
+        self.assert_untouched(
+            code_class([method("Sub Beta()"), future, method("Sub Alpha()")])
+        )
+        unreadable = code_class([method("Sub Beta()"), method("Mystery"), method("Sub Alpha()")])
+        self.assert_untouched(unreadable)
+
+    def test_item_interiors_are_never_reordered(self) -> None:
+        enum = (
+            "\t#tag Enum, Name = Colors, Flags = &h0\n"
+            "\t\tRed\n\t\tGreen\n\t\tBlue\n"
+            "\t#tag EndEnum\n"
+        )
+        view = (
+            "\t#tag ViewBehavior\n"
+            "\t\t#tag ViewProperty\n\t\t\tName=\"Name\"\n\t\t#tag EndViewProperty\n"
+            "\t\t#tag ViewProperty\n\t\t\tName=\"Index\"\n\t\t#tag EndViewProperty\n"
+            "\t#tag EndViewBehavior\n"
+        )
+        body = method("Sub Run()").replace(
+            "\t\tEnd Sub\n", "\t\t  Var b As Integer\n\n\n\t\t  Var a As Integer\n\t\tEnd Sub\n"
+        )
+        self.assert_untouched(code_class([body], [enum], [view]))
+
+    def test_control_event_handlers_keep_their_order(self) -> None:
+        def event(name: str) -> str:
+            return f"\t#tag Event\n\t\tSub {name}()\n\t\tEnd Sub\n\t#tag EndEvent\n"
+
+        window = (
+            "#tag DesktopWindow\n"
+            "Begin DesktopWindow Window1\n"
+            "   Height          =   400\n"
+            "   Width           =   600\n"
+            "End\n"
+            "#tag EndDesktopWindow\n"
+            "\n"
+            "#tag WindowCode\n"
+            + event("Closing") + "\n" + event("Opening") + "\n\n"
+            "#tag EndWindowCode\n"
+            "\n"
+            "#tag Events Button1\n"
+            + event("Pressed") + event("Opening") + event("Closing")
+            + "#tag EndEvents\n"
+        )
+        self.assert_untouched(window)
+        swapped = window.replace(
+            event("Closing") + "\n" + event("Opening"),
+            event("Opening") + "\n" + event("Closing"),
+        )
+        self.assertEqual(self.layout(swapped), (window, ["XJT103"]))
+
+    def test_designer_properties_sort_within_their_own_block(self) -> None:
+        wanted = (
+            "#tag MobileScreen\n"
+            "Begin MobileScreen Screen1\n"
+            "   BackgroundColor =   \n"
+            "   Compatibility   =   \"\"\n"
+            "   Device = 7\n"
+            "   HasNavigationBar=   True\n"
+            "   _mName          =   \"\"\n"
+            "   Begin iOSLabel Label1\n"
+            "      AccessibilityHint=   \"\"\n"
+            "      AutoLayout      =   Label1, 9, <Parent>, 9, False, +1.00, 1, 1, 0, , True\n"
+            "      AutoLayout      =   Label1, 7, , 0, False, +1.00, 1, 1, 100, , True\n"
+            "      AutoLayout      =   Label1, 3, <Parent>, 3, False, +1.00, 1, 1, 40, , True\n"
+            "      Height          =   30\n"
+            "      LockedInPosition=   False\n"
+            "      Width           =   100.0\n"
+            "   End\n"
+            "End\n"
+            "#tag EndMobileScreen\n"
+        )
+        self.assert_untouched(wanted)
+        lines = wanted.splitlines(keepends=True)
+        # Root: _mName first. Label: Width, then the constraint rows, last.
+        found = "".join(
+            [lines[0], lines[1], lines[6], *lines[2:6], lines[7], lines[8]]
+            + [lines[14], lines[12], lines[13]]
+            + lines[9:12]
+            + lines[15:]
+        )
+        formatted, codes = self.layout(found)
+        self.assertEqual(formatted, wanted)
+        self.assertEqual(set(codes), {"XJB101"})
+        self.assertIn(
+            "property BackgroundColor is out of order; it belongs first in its block",
+            [issue.message for issue in xojo_lint.plan_layout(found)[1]],
+        )
+
+    def test_a_report_keeps_type_and_compatibility_ahead_of_the_rest(self) -> None:
+        report = (
+            "#tag Report\n"
+            "Begin Report NameReport\n"
+            "   Compatibility   =   \"\"\n"
+            "   Units           =   0\n"
+            "   Width           =   8.5\n"
+            "   Begin  PageHeader\n"
+            "      Type            =   1\n"
+            "      Height          =   0.93\n"
+            "      Begin ReportLabel Label1\n"
+            "         Bold            =   True\n"
+            "         Type            =   0\n"
+            "         Width           =   1.88\n"
+            "      End\n"
+            "   End\n"
+            "End\n"
+            "#tag EndReport\n"
+        )
+        self.assert_untouched(report)
+        # A leading Compatibility stays first even ahead of an earlier name.
+        self.assert_untouched(report.replace("   Units  ", "   Alpha  "))
+        # A band whose Type is not first is not one this model can place.
+        lines = report.splitlines(keepends=True)
+        self.assert_untouched("".join(lines[:6] + [lines[7], lines[6]] + lines[8:]))
+        misplaced = "".join(lines[:9] + [lines[11], lines[9], lines[10]] + lines[12:])
+        self.assertEqual(self.layout(misplaced), (report, ["XJB101", "XJB101"]))
+
+    def test_fixed_sequence_designer_families_are_not_sorted(self) -> None:
+        samples = {
+            "Toolbar1.xojo_toolbar": (
+                "#tag DesktopToolbar\n"
+                "Begin DesktopToolbar Toolbar1\n"
+                "Inherits DesktopToolbar\n"
+                "\tStyle = 0\n"
+                "\tBegin DesktopToolbarButton NewButton\n"
+                "\t\tCaption = \"New\"\n"
+                "\t\tTooltip = \"Create\"\n"
+                "\t\tButtonStyle = 0\n"
+                "\t\tSymbol = \"\"\n"
+                "\t\tIcon = 204128255\n"
+                "\tEnd\n"
+                "End\n"
+                "#tag EndDesktopToolbar\n"
+            ),
+            "MainMenuBar.xojo_menu": (
+                "#tag Menu\n"
+                "Begin Menu MainMenuBar\n"
+                "   Begin DesktopMenuItem FileMenu\n"
+                "      SpecialMenu = 0\n"
+                "      Index = -2147483648\n"
+                "      Text = \"&File\"\n"
+                "      AutoEnabled = True\n"
+                "   End\n"
+                "End\n"
+                "#tag EndMenu\n"
+            ),
+            "Build Automation.xojo_code": (
+                "#tag BuildAutomation\n"
+                "\t\t\tBegin BuildStepList Linux\n"
+                "\t\t\t\tBegin CopyFilesBuildStep CopyFiles\n"
+                "\t\t\t\t\tAppliesTo = 0\n"
+                "\t\t\t\t\tDestination = 1\n"
+                "\t\t\t\t\tSubdirectory = \n"
+                "\t\t\t\t\tFolderItem = Li4vWg==\n"
+                "\t\t\t\t\tFolderItem = Li4vQQ==\n"
+                "\t\t\t\tEnd\n"
+                "\t\t\tEnd\n"
+                "#tag EndBuildAutomation\n"
+            ),
+            "iPhoneLayout.xojo_code": (
+                "#tag IOSLayout\n"
+                "Begin iOSLayout iPhoneLayout\n"
+                "   Begin ScreenContent\n"
+                "      ItemName        =   \"\"\n"
+                "      Target          =   1\n"
+                "      Icon            =   0\n"
+                "   End ScreenContent\n"
+                "End\n"
+                "#tag EndIOSLayout\n"
+            ),
+            "Database.xojo_database_connection": DATABASE_CONNECTION,
+        }
+        for name, text in samples.items():
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as folder:
+                self.assert_untouched(text)
+                path = Path(folder) / name
+                path.write_text(text, encoding="utf-8")
+                self.assertEqual(
+                    xojo_lint.validate_file(path, warn_unknown=True, check_paths=False),
+                    [],
+                )
+
+    def test_a_block_with_an_unknown_line_or_late_property_stays_as_found(self) -> None:
+        window = (
+            "#tag Window\n"
+            "Begin Window Window1\n"
+            "   Width           =   600\n"
+            "   {}\n"
+            "   Height          =   400\n"
+            "   BeginSegmented SegmentedControl Segments\n"
+            "      Width           =   80\n"
+            "      Enabled         =   True\n"
+            "   End\n"
+            "End\n"
+            "#tag EndWindow\n"
+        )
+        fixed_child = window.replace(
+            "      Width           =   80\n      Enabled         =   True\n",
+            "      Enabled         =   True\n      Width           =   80\n",
+        )
+        # The unreadable root is left alone; its readable child is still sorted.
+        for stray in ("Inherits Something", "", "#tag Future"):
+            with self.subTest(stray=stray):
+                self.assertEqual(
+                    xojo_lint.plan_layout(window.format(stray))[0],
+                    fixed_child.format(stray),
+                )
+        late = fixed_child.replace("   {}\n", "").replace(
+            "   End\nEnd\n", "   End\n   Alpha           =   1\nEnd\n"
+        )
+        self.assert_untouched(late)
+
+    def test_check_and_format_agree_through_the_command_line(self) -> None:
+        found = code_class(
+            [method("Sub Beta()"), method("Sub Alpha()")], [stored("Value")]
+        ).replace("EndMethod\n\n\n", "EndMethod\n")
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "Thing.xojo_code"
+            path.write_text(found, encoding="utf-8")
+            codes = [
+                item.code
+                for item in xojo_lint.validate_file(
+                    path, warn_unknown=True, check_paths=False
+                )
+            ]
+            self.assertEqual(sorted(codes), ["XJF101", "XJT103"])
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                self.assertEqual(xojo_lint.main(["check", str(path)]), 0)
+                self.assertEqual(
+                    xojo_lint.main(["check", "--warnings-as-errors", str(path)]), 1
+                )
+                self.assertEqual(xojo_lint.main(["format", "--check", str(path)]), 1)
+                self.assertEqual(xojo_lint.main(["format", str(path)]), 0)
+                self.assertEqual(
+                    xojo_lint.main(["check", "--warnings-as-errors", str(path)]), 0
+                )
+            self.assertEqual(
+                path.read_text(encoding="utf-8"),
+                code_class([method("Sub Alpha()"), method("Sub Beta()")], [stored("Value")]),
+            )
+
+    def test_unbalanced_tags_are_reported_once_and_never_reordered(self) -> None:
+        broken = code_class([method("Sub Beta()"), method("Sub Alpha()")]).replace(
+            "\t#tag EndMethod\n\n\nEnd Class", "End Class"
+        )
+        self.assertNotEqual(broken, code_class([method("Sub Beta()"), method("Sub Alpha()")]))
+        self.assertEqual(xojo_lint.plan_layout(broken), (broken, []))
+
+    def test_format_leaves_ide_written_projects_byte_for_byte(self) -> None:
+        projects = SCRIPTS.parent.parent / "xojo" / "references" / "projects"
+        if not projects.is_dir():
+            self.skipTest("the xojo skill's starter projects are not beside this skill")
+        options = xojo_lint.FormatOptions()
+        checked = 0
+        for path in sorted(projects.rglob("*")):
+            if xojo_lint.extension_for(path) not in xojo_lint.TEXT_EXTENSIONS:
+                continue
+            document, _ = xojo_lint.read_text_document(path)
+            with self.subTest(path=path.name):
+                self.assertEqual(
+                    xojo_lint.format_document(path, document, options), document.raw
+                )
+                self.assertEqual(
+                    xojo_lint.validate_file(path, warn_unknown=True, check_paths=True),
+                    [],
+                )
+            checked += 1
+        self.assertGreater(checked, 20)
+
+
 class PreCommitHookTests(unittest.TestCase):
     """The sample hook lints staged content, not the working tree."""
 

@@ -31,7 +31,7 @@ python3 scripts/xojo_lint.py format --diff PATH
 python3 scripts/xojo_lint.py format PATH
 ```
 
-The formatter only changes serialization details it can identify safely: tag case and nesting, whitespace around manifest keys, missing minimum indentation inside source tags, and a missing line break at the end of a file -- except in `.xojo_script`, which Xojo writes both ways, so use `--final-newline add` to force one there. It does not reorder properties and does not rewrite Xojo expressions, identifiers, comments, or string literals, including the trailing whitespace of a manifest value. Never format a project the user has designated read-only.
+The formatter only changes serialization details it can identify safely: tag case and nesting, the order of items and designer properties, the blank lines between items, whitespace around manifest keys, missing minimum indentation inside source tags, and a missing line break at the end of a file -- except in `.xojo_script`, which Xojo writes both ways, so use `--final-newline add` to force one there. It does not rewrite Xojo expressions, identifiers, comments, or string literals, including the trailing whitespace of a manifest value. Never format a project the user has designated read-only.
 
 ## Reading the output
 
@@ -46,6 +46,19 @@ Each diagnostic is one line: `path:line:column: severity CODE message`. There ar
 Unknown properties, keys, and tag kinds are accepted for forward compatibility: a newer IDE can extend the formats, and this tool must not call that corruption.
 
 Diagnostic codes are grouped by container: `XJC` common text checks, `XJT` tagged regions, `XJB` designer blocks, `XJP` project manifests, `XJR` resources, `XJU` UI state, `XJL` libraries, and `XJF` formatting.
+
+## Item order and blank lines
+
+Xojo writes the items of a file in a fixed order, and `check` warns when a file departs from it:
+
+- `XJT103`: an item in a code region is out of name order within its section. The message names the item and the item it belongs after. Constants, methods, properties, menu handlers, enumerations, structures, event definitions, notes, and the events a type implements are each ordered by name; overloads are then ordered by parameter type, and by return type when the parameters tie.
+- `XJT104`: an item stands apart from the rest of its section, for example a method added after the properties. The largest group of adjacent items of one kind marks where the section is.
+- `XJB101`: a property line in a designer `Begin` block is out of name order.
+- `XJF101`: the wrong number of blank lines between two items, or after the last item. The format uses one blank line inside a section and two between sections. A code region closes on two blank lines, or on none when `#tag ViewBehavior` is its last item.
+
+`format` repairs all four. It moves a whole item or a whole property line and changes nothing inside one. It never moves an item to another section, and it leaves the order of the sections themselves as it finds them.
+
+Some content has no name order, and neither command touches it: the event handlers of a control (the regions inside `#tag Events`), menu items, toolbar buttons, build steps, iOS layouts, database connections, `#tag Using` regions, and the `Type` line that leads a report band. Overloads where one has a default value or an `Assigns` parameter, and overloaded external methods, keep the order they have. An item or block that holds a line the tool does not recognize also stays as it is.
 
 ## Scope
 
