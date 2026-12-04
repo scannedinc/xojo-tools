@@ -1484,6 +1484,29 @@ def sort_section(items: list[Item]) -> list[Item]:
     return result
 
 
+def order_sections(found: list[list[Item]]) -> list[list[Item]]:
+    """The sections in the order of the format. Where Using stands among
+    structures and enumerations is not established, so it stays as found
+    relative to them.
+    """
+    wanted = sorted(found, key=lambda group: SECTION_ORDER.index(group[0].section))
+    names = [group[0].section for group in found]
+    if "using" not in names or not {"structure", "enum"} & set(names):
+        return wanted
+    using = found[names.index("using")]
+    before = sum(
+        1 for name in names[: names.index("using")] if name in ("structure", "enum")
+    )
+    wanted.remove(using)
+    first = next(
+        index
+        for index, group in enumerate(wanted)
+        if group[0].section in ("structure", "enum")
+    )
+    wanted.insert(first + before, using)
+    return wanted
+
+
 def out_of_order(found: Sequence, wanted: Sequence) -> list[tuple[int, int]]:
     """Positions in `found` that stand after something they should precede,
     each with its position in `wanted`.
@@ -1565,9 +1588,7 @@ def layout_code_region(
         found_sections = [
             group for group in groups if group is anchors[group[0].section]
         ]
-        wanted_sections = sorted(
-            found_sections, key=lambda group: SECTION_ORDER.index(group[0].section)
-        )
+        wanted_sections = order_sections(found_sections)
         for position, rank in out_of_order(found_sections, wanted_sections):
             section = found_sections[position][0].section
             where = (

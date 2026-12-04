@@ -905,7 +905,10 @@ class LayoutTests(unittest.TestCase):
         wanted = code_class(*sections)
         self.assert_untouched(wanted)
         formatted, codes = self.layout(code_class(*reversed(sections)))
-        self.assertEqual(formatted, wanted)
+        # Found ahead of the structures, Using stays ahead of them.
+        self.assertEqual(
+            formatted, code_class(*sections[:7], sections[9], *sections[7:9], sections[10])
+        )
         self.assertEqual(codes.count("XJT105"), len(sections) - 1)
 
         found = code_class([stored("Value")], [method("Sub Run()")], [VIEW_BEHAVIOR])
@@ -918,6 +921,23 @@ class LayoutTests(unittest.TestCase):
             [(issue.line, issue.message) for issue in xojo_lint.plan_layout(found)[1]],
             [(13, "the property section is out of order; it belongs after the method section")],
         )
+
+    def test_using_stays_as_found_among_structures_and_enumerations(self) -> None:
+        def tagged(kind: str, name: str) -> str:
+            return f"\t#tag {kind}, Name = {name}, Flags = &h0\n\t\tA\n\t#tag End{kind}\n"
+
+        using = ["\t#tag Using, Name = Zed\n\t#tag EndUsing\n"]
+        structure = [tagged("Structure", "Point")]
+        enum = [tagged("Enum", "Colors")]
+        for middle in ([using, structure, enum], [structure, using, enum], [structure, enum, using]):
+            with self.subTest(middle=middle):
+                wanted = code_class([constant("kOne")], *middle, [VIEW_BEHAVIOR])
+                self.assert_untouched(wanted)
+                # Using still follows the constants, and the rest still sorts.
+                found = code_class(middle[0], [constant("kOne")], *middle[1:], [VIEW_BEHAVIOR])
+                self.assertEqual(self.layout(found)[0], wanted)
+        found = code_class(enum, using, structure)
+        self.assertEqual(self.layout(found)[0], code_class(structure, using, enum))
 
     def test_a_new_section_at_the_end_moves_to_its_place(self) -> None:
         wanted = code_class([method("Sub Run()")], [stored("Value")], [VIEW_BEHAVIOR])
