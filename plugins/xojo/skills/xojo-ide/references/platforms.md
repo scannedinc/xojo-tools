@@ -12,7 +12,7 @@ Windows has no socket file and no named pipe. The IDE listens on a loopback TCP 
 
 `xojoctl` finds that port for you. It lists the ports `Xojo.exe` is listening on with `tasklist` and `netstat`, then sends each one a probe carrying a random value. The port that echoes the value is the IDE.
 
-Several Xojo-owned listeners is normal. Debug targets and web previews open their own ports, and they either stay silent or answer wrongly. `xojoctl` works through the candidates until one answers correctly.
+Several Xojo-owned listeners is normal. Debug targets and web previews open their own ports, and they either stay silent or answer wrongly. `xojoctl` works through the candidates until one answers correctly. The IDE's own port is not listening while another client is connected, so each round of the patient pass lists the ports again rather than trusting the first list.
 
 Pass `--port <port>` to skip discovery.
 

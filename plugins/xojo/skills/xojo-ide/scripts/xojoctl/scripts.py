@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from typing import Optional
 
 from .constants import *  # noqa: F401,F403
 from .escaping import *  # noqa: F401,F403
@@ -170,8 +171,12 @@ def script_reload_project() -> str:
     ReloadProject is 2026r3's rename of Revert to Saved: it re-reads the
     project from disk and discards unsaved in-memory changes without
     prompting. An older IDE rejects the script as a compile error, so
-    cmd_reload refuses to send it there. Written from the 2026r3 release
-    notes; not yet verified against a shipping 2026r3.
+    cmd_reload never sends it there. Unlike ReloadProjectItem it DOES pick
+    up external items in XML format. Its load report arrives under the
+    script's tag as a bare {"loadError": ...} before the Print -- an IDE
+    Version Conflict warning for a project saved by an older IDE -- which
+    classify() judges like a non-fatal openErrors. Verified on 2026r3 beta
+    68031 (Windows).
     """
     return "ReloadProject\nPrint %s" % xojo_string_literal("reloaded")
 
@@ -181,9 +186,16 @@ def script_reload_item(item: str) -> str:
 
     ReloadProjectItem is a FUNCTION returning a Boolean, and (exactly like
     SelectProjectItem above) that result is the only signal the item exists,
-    so it is branched on rather than discarded: a mistyped name prints a
-    distinct marker that the caller turns into an error. Written from the
-    2026r3 release notes; not yet verified against a shipping 2026r3.
+    so it is branched on rather than discarded: False prints a distinct
+    marker that the caller turns into an error or a fallback.
+
+    Verified on 2026r3 beta 68031 (Windows): the argument is the dotted
+    Navigator path ("Utils.Inner.Beta", "Tools.Gamma") or the bare item
+    name, matched without regard to case; a slash-separated path is not
+    found. It reloads only that item, discards the item's unsaved changes
+    without prompting, and sends no load report. It returns False -- the
+    same answer as a missing item -- for a folder and for an external item
+    in XML format, whose old copy the IDE keeps.
     """
     return ("If ReloadProjectItem(%s) Then\n"
             "Print %s\n"
@@ -195,7 +207,7 @@ def script_reload_item(item: str) -> str:
                xojo_string_literal(RELOAD_ITEM_MISSING)))
 
 
-def script_close_and_reopen() -> str:
+def script_close_and_reopen(keeper: Optional[str] = None) -> str:
     """Reload the front project by closing and reopening it, atomically.
 
     This is the pre-2026r3 fallback for ReloadProject, and it is ONE
@@ -206,17 +218,59 @@ def script_close_and_reopen() -> str:
     editing-and-reload.md documents, verified on 2026r2.1. A never-saved
     project has no path to reopen from; that prints a marker instead of
     closing, so nothing is destroyed.
+
+    KEEPER is a placeholder project's path, passed when the target is the
+    only open project on an IDE that quits when its last project closes
+    (Windows; verified on 2026r3 beta 68031, where the plain script killed
+    the IDE after CloseProject). The keeper opens first -- in front -- so
+    SelectWindow(1) brings the target back to close it; after the reopen
+    the target is in front and SelectWindow(1) is the keeper again. Each
+    close is guarded by WindowCount: a keeper that failed to open prints a
+    marker before anything closes, and a failed reopen leaves the keeper
+    open rather than closing the last project.
     """
+    if keeper is None:
+        body = ("CloseProject(False)\n"
+                "OpenFile(p)\n"
+                "Print %s\n" % xojo_string_literal("reloaded"))
+    else:
+        body = ("OpenFile(%s)\n"
+                "If WindowCount < 2 Then\n"
+                "Print %s\n"
+                "Else\n"
+                "SelectWindow(1)\n"
+                "CloseProject(False)\n"
+                "OpenFile(p)\n"
+                "If WindowCount > 1 Then\n"
+                "SelectWindow(1)\n"
+                "CloseProject(False)\n"
+                "End If\n"
+                "Print %s\n"
+                "End If\n"
+                % (xojo_string_literal(keeper),
+                   xojo_string_literal(RELOAD_KEEPER_FAILED),
+                   xojo_string_literal("reloaded")))
     return ("Dim p As String = ProjectShellPath\n"
             'If p = "" Then\n'
             "Print %s\n"
             "Else\n"
-            "CloseProject(False)\n"
-            "OpenFile(p)\n"
-            "Print %s\n"
+            "%s"
             "End If"
-            % (xojo_string_literal(RELOAD_NO_PATH),
-               xojo_string_literal("reloaded")))
+            % (xojo_string_literal(RELOAD_NO_PATH), body))
+
+
+def script_toggle_agentic() -> str:
+    """Flip Agentic Mode for the FRONT project (Xojo 2026r3+).
+
+    It is a toggle with no getter: none of AgenticMode, IsAgenticMode,
+    AgenticModeEnabled or AgenticModeOn exists (verified on 2026r3), so
+    the caller infers the new state from the agent files the IDE writes
+    when the mode turns on. The mode is per project, and a project that
+    was never saved makes the command fail with an empty
+    scriptRuntimeError.
+    """
+    return 'DoCommand("ToggleAgenticMode")\nPrint %s' % xojo_string_literal(
+        "toggled")
 
 
 def script_run() -> str:
@@ -243,6 +297,7 @@ __all__ = [
     "script_save_project",
     "script_select_window",
     "script_stop",
+    "script_toggle_agentic",
     "script_version",
     "script_window_count",
 ]

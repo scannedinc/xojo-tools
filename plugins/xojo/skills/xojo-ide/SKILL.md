@@ -3,12 +3,12 @@ name: xojo-ide
 description: >-
   Drive a running Xojo IDE from the command line with the bundled xojoctl
   tool: open, analyze, build, run, and stop projects, save, close, and
-  reload them, list build targets, and send IDE Scripts, with JSON output
-  for automation.
+  reload them, turn Xojo 2026r3's Agentic Mode on or off, list build
+  targets, and send IDE Scripts, with JSON output for automation.
   Use when the user asks to build, analyze, or run a Xojo project, to drive
-  or automate the Xojo IDE, or to run Xojo IDE scripts. Also use after
-  editing Xojo project files on disk while the IDE is open, so the IDE
-  reloads them instead of running stale code.
+  or automate the Xojo IDE, to turn Agentic Mode on or off, or to run Xojo
+  IDE scripts. Also use after editing Xojo project files on disk while the
+  IDE is open, so the IDE reloads them instead of running stale code.
 disable-model-invocation: false
 ---
 
@@ -34,7 +34,8 @@ Run `status` first: it confirms the IDE is reachable before you spend a long com
 | `open` | Open a project |
 | `save` | Save the front project without a prompt |
 | `close` | Close the front project (`--save` or `--discard`) |
-| `reload` | Reload the front project from disk (`--discard` required; falls back to a close-and-reopen before Xojo 2026r3) |
+| `reload` | Reload edited items (`--file PATH`, repeatable) or the whole front project from disk (`--discard` required; per-item needs Xojo 2026r3, older IDEs reload the whole project) |
+| `agentic` | Turn Agentic Mode on or off for the front project (`--on`, `--off`; Xojo 2026r3+), keeping the project's own `CLAUDE.md` and `AGENTS.md` |
 | `analyze` | Run Analyze Project and report errors and warnings (`--project PATH --discard` runs it as one bracketed open-analyze-close session) |
 | `build` | Build for one or more targets |
 | `run` | Run the project in the IDE debugger |
@@ -45,7 +46,16 @@ Run `status` first: it confirms the IDE is reachable before you spend a long com
 
 ## Rules that keep you out of trouble
 
-- **The IDE's in-memory project wins.** The IDE does not watch the disk. After you edit project files on disk, the IDE keeps running its stale in-memory copy, and an IDE-side save overwrites your disk edits without a word. Reload after every batch of disk edits, and never run `save` between your disk edits and the reload; the reload is `reload --discard` on any release—it runs 2026r3's Reload Project when the IDE has it, and a close-and-reopen otherwise. Better, close the project before a planned batch and reopen after it—a closed project has nothing to go stale and nothing to save over you. For an analyze checkpoint, `analyze --project PATH --discard` brackets the whole session itself—close a stale open copy, open fresh from disk, analyze, close without saving—flagging a broken bracket with a `session_not_closed` note, and exit 4 when the analyze itself was clean. See [Editing and reload](references/editing-and-reload.md) for the recipe and the failure modes.
+- **The IDE's in-memory project wins.** The IDE does not watch the disk unless Agentic Mode is on, and even then not reliably (below). After you edit project files on disk, the IDE keeps running its stale in-memory copy, and an IDE-side save overwrites your disk edits without a word. Reload after every batch of disk edits, and never run `save` between your disk edits and the reload.
+  - **Name the files you edited:** `reload --discard --file A.xojo_code --file Views/wnMain.xojo_window`. On Xojo 2026r3 or later this reloads only those items, not the whole project.
+  - **Include the `.xojo_project` as a `--file` if you edited it.** `reload` itself switches to a whole-project reload when any file is an external item in XML format (`.xojo_xml_code`), which 2026r3's per-item reload cannot handle, when the `.xojo_project` itself changed, and on any IDE older than 2026r3. Check the notes to see which happened.
+  - **Before 2026r3, close first when the timing is yours.** Every reload there is a close and a reopen, so close the project before a planned batch and reopen after it. A closed project has nothing to go stale and nothing to save over you.
+  - **On Windows, keep a second project open around `close`.** The IDE quits when its last project closes. `reload` guards against this itself.
+  - For an analyze checkpoint, `analyze --project PATH --discard` brackets the whole session itself—close a stale open copy, open fresh from disk, analyze, close without saving—flagging a broken bracket with a `session_not_closed` note, and exit 4 when the analyze itself was clean. See [Editing and reload](references/editing-and-reload.md) for the recipe and the failure modes.
+- **Agentic Mode helps but does not replace `reload`.** Xojo 2026r3's Agentic Mode reloads changed files by itself, but it is per project and off whenever a project opens. It lags an edit by 1 to 3 seconds, sends no signal when it reloads, and can miss an edit.
+  - Turn it on with `agentic --on`, never with a raw `DoCommand("ToggleAgenticMode")`. It is a toggle with no getter, and turning the mode on overwrites `CLAUDE.md` and `AGENTS.md` in the project folder. `agentic` reads the state back and restores those files.
+  - Keep running `reload --discard --file ...` before `analyze`, `run`, or `build`, with the mode on or off.
+  - Prefer `run` and `analyze` over the `XojoRunProject.txt` file protocol that Xojo's generated notes describe: they report the result directly. See [Editing and reload](references/editing-and-reload.md#agentic-mode-xojo-2026r3).
 - **Analyze, do not guess.** After a reload, run `analyze`. Errors exit 1; warnings alone exit 0; add `-W` to fail on warnings. `build` never reports warnings; only `analyze` does.
 - **Do not lower the timeouts.** A cold IDE unpacks plugins for minutes before it answers, and a real build takes far longer than a demo. A ceiling that fires too early abandons work the IDE is still doing. See [IDE behavior](references/ide-behavior.md).
 - **`run` runs the project in the debugger. `script` runs an IDE Script.** They are different commands.

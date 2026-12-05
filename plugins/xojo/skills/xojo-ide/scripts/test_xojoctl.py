@@ -209,6 +209,22 @@ def test_classification() -> None:
     check("classified as a config problem, not project code",
           X.normalize(mf)[0]["kind"], "config")
 
+    # ReloadProject (2026r3) sends its load report as a BARE loadError, not
+    # wrapped in openErrors. Captured reloading a 2026.021 project in the
+    # 2026r3 beta; it was UNKNOWN, which failed every reload with exit 4.
+    le = cl({"tag": "t", "response": {"loadError": {
+        "type": "IDE Version Conflict", "projectVersion": "2026.021",
+        "ideVersion": "2026.030", "severity": "warning"}}})
+    check("bare loadError is an open error, not unknown",
+          (le.verdict, le.fatal), (X.Verdict.OPEN_ERRORS, False))
+    d = X.normalize(le)
+    check("bare loadError normalizes like a wrapped one",
+          (len(d), d[0]["kind"], d[0]["type"], d[0]["severity"]),
+          (1, "open", "IDE Version Conflict", "warning"))
+    check("a fatal bare loadError is fatal",
+          cl({"tag": "t", "response": {"loadError": {"isFatal": True}}}).fatal,
+          True)
+
     check("undecodable reply is UNKNOWN, never success",
           X.classify(X.Message(0, None, None, b"junk")).verdict, X.Verdict.UNKNOWN)
 
@@ -330,6 +346,9 @@ def test_sanitize() -> None:
 # ---------------------------------------------------------------------------
 
 
+MOCK_AGENT_NOTES = b"## Project Notes\r\n\r\n- Notes for coding agents.\r\n"
+
+
 class MockIDE:
     """A fake Xojo IDE speaking protocol v2 over this platform's transport."""
 
@@ -342,6 +361,11 @@ class MockIDE:
         self.open_is_noop = False    # OpenFile silently does nothing
         self.open_raises_stale = False   # OpenFile raises a copy, count stays
         self.close_fails = False     # CloseProject replies a scriptError
+        self.reload_items = {"window1"}  # what ReloadProjectItem finds (lowercase)
+        self.reload_load_error = False   # ReloadProject sends a bare loadError
+        self.agentic = False         # Agentic Mode state of the front project
+        self.agentic_refuse = False  # ToggleAgenticMode fails at runtime
+        self.agentic_writes = True   # turning it on writes the agent files
         self._dir = None
         if X.IS_WINDOWS:
             self._srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -409,6 +433,22 @@ class MockIDE:
                     tag: object, script: str) -> None:
         if "SILENT" in script:
             return                        # a script with no Print never replies
+        if "ToggleAgenticMode" in script:
+            if self.agentic_refuse:
+                # What 2026r3 sends for a never-saved front project.
+                self._send(conn, {"tag": tag, "response": {"scriptError": [
+                    {"type": "scriptRuntimeError", "line": 0, "number": 0,
+                     "message": ""}]}})
+                return
+            self.agentic = not self.agentic
+            if self.agentic and self.agentic_writes and self.front_path:
+                # Turning it on overwrites both files, before the reply.
+                folder = os.path.dirname(self.front_path)
+                for name in X.AGENTIC_FILES:
+                    with open(os.path.join(folder, name), "wb") as f:
+                        f.write(MOCK_AGENT_NOTES)
+            self._send(conn, {"tag": tag, "response": "toggled"})
+            return
         if "SPLIT" in script:
             # One message delivered across two writes.
             blob = json.dumps({"tag": tag, "response": "split-ok"}).encode() + X.NUL
@@ -531,9 +571,21 @@ class MockIDE:
             self._send(conn, {"tag": tag, "response": self.version})
             return
         if "ReloadProjectItem" in script:
-            found = '"Window1"' in script
+            # The real IDE matches the dotted path or bare name, any case.
+            m2 = re.search(r'ReloadProjectItem\("((?:[^"]|"")*)"\)', script)
+            name = m2.group(1).replace('""', '"').lower() if m2 else ""
+            found = name in self.reload_items
             self._send(conn, {"tag": tag, "response":
                               "reloaded" if found else X.RELOAD_ITEM_MISSING})
+            return
+        if "ReloadProject\n" in script:
+            if self.reload_load_error:
+                # What 2026r3 sends first when the project is older than it.
+                self._send(conn, {"tag": tag, "response": {"loadError": {
+                    "type": "IDE Version Conflict",
+                    "projectVersion": "2026.021", "ideVersion": "2026.030",
+                    "severity": "warning"}}})
+            self._send(conn, {"tag": tag, "response": "reloaded"})
             return
         if "EMPTY" in script:
             self._send(conn, {"tag": tag, "response": {}})
@@ -1324,6 +1376,131 @@ def test_reload_semantics() -> None:
           'DoCommand("OpenFile")' in s, False)
     check("fallback refuses a never-saved project instead of closing it",
           X.RELOAD_NO_PATH in s, True)
+    check("the plain fallback opens no placeholder",
+          X.RELOAD_KEEPER_FAILED in s, False)
+
+    # Off macOS the IDE quits when its last project closes, so the only open
+    # project reopens behind a placeholder. Order matters: the keeper opens
+    # before anything closes, and each close is guarded by WindowCount.
+    k = X.script_close_and_reopen("C:\\Temp\\keep.xojo_project")
+    lines = k.split("\n")
+    check("keeper: opens the placeholder first",
+          lines.index('OpenFile("C:\\Temp\\keep.xojo_project")')
+          < lines.index("CloseProject(False)"), True)
+    check("keeper: nothing closes when the placeholder failed to open",
+          lines.index("If WindowCount < 2 Then") + 1
+          == lines.index("Print %s" % X.xojo_string_literal(
+              X.RELOAD_KEEPER_FAILED)), True)
+    check("keeper: closes the target and the placeholder, never prompting",
+          (k.count("CloseProject(False)"), "CloseProject(True)" in k), (2, False))
+    check("keeper: the placeholder is closed only when the reopen worked",
+          "If WindowCount > 1 Then\nSelectWindow(1)\nCloseProject(False)"
+          in k, True)
+    kp = X._keeper_project()
+    with open(kp, "rb") as f:
+        body = f.read()
+    check("keeper: the placeholder project is written with CRLF endings",
+          b"\r\n" in body and b"\n" not in body.replace(b"\r\n", b""), True)
+    check("keeper: it declares an App item the IDE can load",
+          os.path.exists(os.path.join(os.path.dirname(kp), "App.xojo_code")),
+          True)
+
+
+_PROBE_MANIFEST = (
+    "Type=Desktop\r\n"
+    "RBProjectVersion=2026.021\r\n"
+    "Class=App;App.xojo_code;&h0000000000001FFF;&h0000000000000000;false\r\n"
+    "Folder=Utils;Utils;&h0000000011110FFF;&h0000000000000000;false\r\n"
+    "Class=Alpha;Utils/Alpha.xojo_code;&h0000000022220FFF;&h0000000011110FFF;false\r\n"
+    "Folder=Inner;Utils/Inner;&h0000000033330FFF;&h0000000011110FFF;false\r\n"
+    "Class=Beta;Utils/Inner/Beta.xojo_code;&h0000000044440FFF;&h0000000033330FFF;false\r\n"
+    "Module=Tools;Tools.xojo_code;&h0000000055550FFF;&h0000000000000000;false\r\n"
+    "Class=Gamma;Tools/Gamma.xojo_code;&h0000000066660FFF;&h0000000055550FFF;false\r\n"
+    "Folder=Desktop/Tablet;UI/Desktop/Tablet;&h0000000077770FFF;&h0000000000000000;false\r\n"
+    "DesktopWindow=wnMain;UI/Desktop/Tablet/wnMain.xojo_window;&h0000000088880FFF;&h0000000077770FFF;false\r\n"
+    "Class=XmlThing;XmlThing.xojo_xml_code;&h000000005A5A0FFF;&h0000000000000000;false\r\n"
+    "Class=BinThing;BinThing.xojo_binary_code;&h000000006B6B0FFF;&h0000000000000000;false\r\n"
+    "AppIcon=Probe.xojo_resources;&h0\r\n"
+)
+
+
+def _probe_project() -> str:
+    """A temp project mirroring the one ReloadProjectItem was probed with."""
+    root = tempfile.mkdtemp()
+    manifest = os.path.join(root, "Probe.xojo_project")
+    with open(manifest, "w", newline="") as f:
+        f.write(_PROBE_MANIFEST)
+    for rel in ("App.xojo_code", "Utils/Alpha.xojo_code",
+                "Utils/Inner/Beta.xojo_code", "Tools.xojo_code",
+                "Tools/Gamma.xojo_code", "UI/Desktop/Tablet/wnMain.xojo_window",
+                "XmlThing.xojo_xml_code", "BinThing.xojo_binary_code"):
+        full = os.path.join(root, *rel.split("/"))
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        with open(full, "w") as f:
+            f.write("x")
+    return manifest
+
+
+def test_manifest() -> None:
+    """reload --file maps a file to the IDE's dotted Navigator path.
+
+    The hierarchy is the parent-ID chain, never the directory depth: the
+    folder "Desktop/Tablet" is ONE Navigator level on two directory levels.
+    """
+    print("\nmanifest (reload --file)")
+    manifest = _probe_project()
+    root = os.path.dirname(manifest)
+    try:
+        items = X.load_manifest(manifest)
+        paths = {it.name: it.nav_path for it in items}
+        check("setting rows are not items", "AppIcon" in paths, False)
+        check("a top-level item is its bare name", paths["App"], "App")
+        check("a folder child is dotted", paths["Alpha"], "Utils.Alpha")
+        check("nested folders chain", paths["Beta"], "Utils.Inner.Beta")
+        check("a module namespace chains like a folder",
+              paths["Gamma"], "Tools.Gamma")
+        check("a folder name containing / is one level",
+              paths["wnMain"], "Desktop/Tablet.wnMain")
+
+        def f(*parts):
+            return X.item_for_file(manifest, os.path.join(root, *parts), items)
+        check("a file resolves to its item", f("Utils", "Inner", "Beta.xojo_code")
+              .nav_path, "Utils.Inner.Beta")
+        check("a window under a slash folder resolves",
+              f("UI", "Desktop", "Tablet", "wnMain.xojo_window").nav_path,
+              "Desktop/Tablet.wnMain")
+        check("an XML external is flagged", f("XmlThing.xojo_xml_code")
+              .xml_external, True)
+        check("a binary external is an ordinary item",
+              f("BinThing.xojo_binary_code").xml_external, False)
+        check("a folder directory is not an item file", f("Utils"), None)
+        check("a file outside the project is not found",
+              X.item_for_file(manifest, __file__, items), None)
+        check("--item: dotted path, any case",
+              X.item_for_name("utils.inner.BETA", items).name, "Beta")
+        check("--item: bare name finds an XML external",
+              X.item_for_name("xmlthing", items).xml_external, True)
+        check("--item: a folder is not an item", X.item_for_name("Utils", items),
+              None)
+
+        t = X._reload_targets(manifest, ["Window1", "XMLTHING"], [
+            os.path.join(root, "Utils", "Alpha.xojo_code"),
+            manifest,
+            os.path.join(root, "Utils", "Alpha.xojo_code")])
+        check("targets: files map, the manifest is flagged, duplicates drop",
+              [(x["item"], x["manifest"], x["xml_external"]) for x in t],
+              [("Utils.Alpha", False, False), (None, True, False),
+               ("Window1", False, False), ("XMLTHING", False, True)])
+        check_raises("targets: a file outside the project is refused",
+                     lambda: X._reload_targets(manifest, [], [__file__]),
+                     X.XojoError)
+        check_raises("targets: --file needs a saved project",
+                     lambda: X._reload_targets(None, [], ["A.xojo_code"]),
+                     X.XojoError)
+        check("targets: --item needs no manifest",
+              X._reload_targets(None, ["Window1"], [])[0]["item"], "Window1")
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
 
 
 def test_analyze_session() -> None:
@@ -1564,6 +1741,27 @@ def test_discovery_budget() -> None:
               time.monotonic() - t0 < 2.0, True)
         check("no quick probe was given more than the budget",
               max(t for _, t in calls) <= 0.5 + 0.01, True)
+
+        # The listener set changes during discovery: at the first scan only
+        # a stray listener was up (the IDE was serving another client), and
+        # the IDE's own port reappeared a moment later. Discovery must
+        # rescan rather than probe the stray port until the ceiling.
+        scans = []
+
+        def shifting_ports(pids):
+            scans.append(1)
+            return [50097] if len(scans) == 1 else [24087, 50097]
+
+        set_global("listening_ports", shifting_ports)
+        set_global("probe_port",
+                   lambda port, timeout, token: port == 24087)
+        t0 = time.monotonic()
+        try:
+            port = X.discover_port(quick=0.1, patient=5.0)
+        except X.TransportUnavailable:
+            port = None
+        check("discovery rescans and finds a listener that appeared later",
+              (port, time.monotonic() - t0 < 2.0), (24087, True))
     finally:
         for _n, _v in zip(("xojo_pids", "listening_ports", "probe_port"), old):
             set_global(_n, _v)
@@ -1736,44 +1934,270 @@ def test_command_flows() -> None:
         check("script: late output recovered end-to-end",
               res.result["output"], "42")
 
+        def reload(item=None, file=None, discard=True):
+            return run(X.cmd_reload, item=item, file=file, discard=discard)
+
+        def sent_since(mark):
+            return "\n".join(ide.scripts[mark:])
+
+        def codes(res):
+            return [n["code"] for n in res.notes]
+
+        manifest = _probe_project()
+        root = os.path.dirname(manifest)
+        alpha = os.path.join(root, "Utils", "Alpha.xojo_code")
+        beta = os.path.join(root, "Utils", "Inner", "Beta.xojo_code")
+        xml = os.path.join(root, "XmlThing.xojo_xml_code")
+
         check_raises("reload: refused without --discard",
-                     lambda: run(X.cmd_reload, item=None, discard=False),
-                     X.XojoError)
-        ide.front_path = "/tmp/Mock.xojo_project"
-        res = run(X.cmd_reload, item=None, discard=True)
+                     lambda: reload(discard=False), X.XojoError)
+        check_raises("reload: an empty --file is refused",
+                     lambda: reload(file=[" "]), X.XojoError)
+        ide.front_path = manifest
+        res = reload()
         check("reload: pre-2026r3 falls back to close-and-reopen",
               (res.exit_code, res.result["mechanism"], res.summary),
               (0, "close_and_reopen",
                "reloaded the front project from disk (close and reopen)"))
+        check("reload: the only open project is reopened behind a keeper "
+              "off macOS",
+              "reload_keeper_project" in codes(res), sys.platform != "darwin")
+        ide.window_count = 2
+        res = reload()
+        check("reload: no keeper when another project stays open",
+              "reload_keeper_project" in codes(res), False)
+        ide.window_count = 1
         ide.version = "garbled"
-        res = run(X.cmd_reload, item=None, discard=True)
+        res = reload()
         check("reload: an unreadable version takes the fallback",
               res.result["mechanism"], "close_and_reopen")
-        ide.version = "2026.021"
-        check_raises("reload: --item still needs 2026r3",
-                     lambda: run(X.cmd_reload, item="Window1", discard=True),
-                     X.XojoError)
+        ide.version = "2026.02"    # what Str(XojoVersion) prints for 2026r2
+        mark = len(ide.scripts)
+        res = reload(item=["Window1"], file=[alpha])
+        check("reload: items on 2026r2 reload the whole project, with a note",
+              (res.exit_code, res.result["mechanism"],
+               "item_reload_unsupported" in codes(res)),
+              (0, "close_and_reopen", True))
+        check("reload: 2026r2 is never sent ReloadProject or ReloadProjectItem",
+              "ReloadProject" in sent_since(mark), False)
+
         ide.version = "2026.03"    # what Str(XojoVersion) prints for 2026r3
-        res = run(X.cmd_reload, item=None, discard=True)
+        res = reload()
         check("reload: 2026r3 uses ReloadProject itself",
               (res.exit_code, res.result["mechanism"], res.summary),
               (0, "reload_project", "reloaded the front project from disk"))
-        res = run(X.cmd_reload, item="Window1", discard=True)
+        check("reload: the project path is recorded", res.project["path"],
+              manifest)
+        ide.reload_load_error = True
+        res = reload()
+        check("reload: a version-conflict load report is not a failure",
+              (res.ok, res.exit_code, res.result["mechanism"]),
+              (True, 0, "reload_project"))
+        check("reload: the load report survives as a diagnostic",
+              [d["type"] for d in res.diagnostics], ["IDE Version Conflict"])
+        ide.reload_load_error = False
+        res = reload(item=["Window1"])
         check("reload: item success records the item",
-              (res.exit_code, res.result["item"], res.result["scope"]),
-              (0, "Window1", "item"))
-        check_raises("reload: a missing item is an error, not a success",
-                     lambda: run(X.cmd_reload, item="Nope", discard=True),
+              (res.exit_code, res.result["item"], res.result["scope"],
+               res.result["mechanism"]),
+              (0, "Window1", "item", "reload_project_item"))
+
+        ide.reload_items = {"window1", "utils.alpha", "utils.inner.beta"}
+        mark = len(ide.scripts)
+        res = reload(file=[alpha, beta])
+        check("reload: --file sends each dotted Navigator path",
+              ('ReloadProjectItem("Utils.Alpha")' in sent_since(mark),
+               'ReloadProjectItem("Utils.Inner.Beta")' in sent_since(mark),
+               "ReloadProject\n" in sent_since(mark)),
+              (True, True, False))
+        check("reload: every item is reported",
+              ([i["item"] for i in res.result["items"]], res.summary),
+              (["Utils.Alpha", "Utils.Inner.Beta"],
+               "reloaded 2 items from disk"))
+
+        mark = len(ide.scripts)
+        res = reload(file=[alpha, xml])
+        check("reload: an XML external reloads the whole project instead",
+              (res.exit_code, res.result["mechanism"],
+               "ReloadProjectItem" in sent_since(mark)),
+              (0, "reload_project", False))
+        fb = [n for n in res.notes if n["code"] == "item_reload_full_fallback"]
+        check("reload: the fallback note says why",
+              [t["reason"] for t in fb[0]["targets"]], ["xml_external"])
+        res = reload(item=["xmlthing"])
+        check("reload: an --item naming an XML external falls back too",
+              res.result["mechanism"], "reload_project")
+        res = reload(file=[manifest, alpha])
+        check("reload: an edited manifest reloads the whole project",
+              res.result["mechanism"], "reload_project")
+
+        ide.reload_items = {"utils.alpha"}
+        res = reload(file=[alpha, beta])
+        check("reload: a --file item the IDE lacks falls back to ReloadProject",
+              (res.exit_code, res.result["mechanism"],
+               [t["reason"] for n in res.notes
+                if n["code"] == "item_reload_full_fallback"
+                for t in n["targets"]]),
+              (0, "reload_project", ["not_in_ide"]))
+        mark = len(ide.scripts)
+        check_raises("reload: a missing --item is an error, not a success",
+                     lambda: reload(item=["Nope", "Utils.Alpha"]),
                      X.XojoError)
+        check("reload: the other items were still reloaded",
+              'ReloadProjectItem("Utils.Alpha")' in sent_since(mark), True)
+        ide.reload_items = {"window1"}
+
         ide.version = "2026.021"
         ide.front_path = None
         check_raises("reload: a never-saved project cannot be reloaded",
-                     lambda: run(X.cmd_reload, item=None, discard=True),
-                     X.XojoError)
+                     lambda: reload(), X.XojoError)
+        ide.version = "2026.03"
+        check_raises("reload: --file needs a saved project",
+                     lambda: reload(file=[alpha]), X.XojoError)
+        shutil.rmtree(root, ignore_errors=True)
     finally:
         set_global("open_client", old_open)
         set_global("script_analyze_project", old_analyze)
         ide.close()
+
+
+def test_agentic() -> None:
+    """agentic --on/--off/--toggle against a mock IDE that, like 2026r3,
+    offers only a toggle and writes the agent files when the mode turns on.
+
+    The state is read from that write, and the files it overwrote must come
+    back: a user's own CLAUDE.md is not the IDE's to replace.
+    """
+    print("\nagentic mode")
+    ide = MockIDE()
+    ide.version = "2026.03"
+    old_open = X.open_client
+    old_grace = X.AGENTIC_WRITE_GRACE
+    root = tempfile.mkdtemp()
+    ide.front_path = os.path.join(root, "App.xojo_project")
+    claude = os.path.join(root, "CLAUDE.md")
+    agents = os.path.join(root, "AGENTS.md")
+    user_notes = b"# My project rules\n"
+
+    def fake_open(args, res):
+        return X.Client(ide.transport(), first_ceiling=5.0, reply_ceiling=5.0)
+
+    def agentic(on=False, off=False, toggle=False, keep=False):
+        args = argparse.Namespace(
+            quiet=True, json=False, timeout=5.0, warm_timeout=5.0,
+            connect_timeout=5.0, color="never", on=on, off=off,
+            toggle=toggle, keep_agent_files=keep)
+        res = X.Result(command="agentic")
+        X.cmd_agentic(args, res)
+        return res
+
+    def read(path):
+        with open(path, "rb") as f:
+            return f.read()
+
+    def toggles_sent(mark):
+        return sum("ToggleAgenticMode" in s for s in ide.scripts[mark:])
+
+    def codes(res):
+        return [n["code"] for n in res.notes]
+
+    try:
+        set_global("open_client", fake_open)
+        set_global("AGENTIC_WRITE_GRACE", 0.2)
+        with open(claude, "wb") as f:
+            f.write(user_notes)
+
+        mark = len(ide.scripts)
+        res = agentic(on=True)
+        check("agentic --on from off: one toggle, state read as on",
+              (res.exit_code, res.result["state"], toggles_sent(mark),
+               ide.agentic),
+              (0, "on", 1, True))
+        check("agentic: the user's CLAUDE.md is put back",
+              read(claude), user_notes)
+        check("agentic: a new AGENTS.md is left and reported as created",
+              (read(agents), [f["action"] for f in res.result["files"]]),
+              (MOCK_AGENT_NOTES, ["created", "restored"]))
+        check("agentic: notes say what happened to the files",
+              [c for c in codes(res) if c.startswith("agentic_files")],
+              ["agentic_files_restored", "agentic_files_created"])
+        check("agentic: the per-project note is always given",
+              "agentic_per_project" in codes(res), True)
+
+        mark = len(ide.scripts)
+        res = agentic(on=True)
+        check("agentic --on when already on: toggles off, then on again",
+              (res.result["state"], toggles_sent(mark), ide.agentic,
+               "agentic_toggled_twice" in codes(res)),
+              ("on", 2, True, True))
+        check("agentic: CLAUDE.md survives the second turn-on too",
+              read(claude), user_notes)
+
+        mark = len(ide.scripts)
+        res = agentic(off=True)
+        check("agentic --off when on: one toggle, nothing written",
+              (res.result["state"], toggles_sent(mark), ide.agentic,
+               res.result["files"]),
+              ("off", 1, False, []))
+
+        mark = len(ide.scripts)
+        res = agentic(off=True)
+        check("agentic --off when off: through on and back, files restored",
+              (res.result["state"], toggles_sent(mark), ide.agentic,
+               read(claude)),
+              ("off", 2, False, user_notes))
+
+        mark = len(ide.scripts)
+        res = agentic(toggle=True)
+        check("agentic --toggle flips once and reports the new state",
+              (res.result["state"], res.result["requested"],
+               toggles_sent(mark)),
+              ("on", "toggle", 1))
+
+        agentic(off=True)
+        res = agentic(on=True, keep=True)
+        check("agentic --keep-agent-files leaves the IDE's version",
+              (read(claude), "agentic_files_kept" in codes(res)),
+              (MOCK_AGENT_NOTES, True))
+        with open(claude, "wb") as f:
+            f.write(user_notes)
+
+        ide.agentic = False
+        ide.agentic_writes = False
+        mark = len(ide.scripts)
+        check_raises("agentic: no write after two toggles is an unknown state",
+                     lambda: agentic(on=True), X.XojoError)
+        check("agentic: it gave up after two toggles", toggles_sent(mark), 2)
+        ide.agentic_writes = True
+
+        ide.agentic_refuse = True
+        res = agentic(on=True)
+        check("agentic: a refused toggle is a script error with a remedy",
+              (res.exit_code, res.error["code"], res.result["toggles"],
+               read(claude)),
+              (X.EX_SCRIPT_ERROR, "agentic_refused", 0, user_notes))
+        ide.agentic_refuse = False
+
+        ide.version = "2026.021"
+        mark = len(ide.scripts)
+        check_raises("agentic: an IDE before 2026r3 is refused",
+                     lambda: agentic(on=True), X.XojoError)
+        check("agentic: nothing is toggled on an old IDE",
+              toggles_sent(mark), 0)
+        ide.version = "2026.03"
+
+        saved, ide.front_path = ide.front_path, None
+        check_raises("agentic: a never-saved project is refused",
+                     lambda: agentic(on=True), X.XojoError)
+        ide.front_path = os.path.join(root, "App.xojo_binary_project")
+        check_raises("agentic: a binary project is refused",
+                     lambda: agentic(on=True), X.XojoError)
+        ide.front_path = saved
+    finally:
+        set_global("open_client", old_open)
+        set_global("AGENTIC_WRITE_GRACE", old_grace)
+        ide.close()
+        shutil.rmtree(root, ignore_errors=True)
 
 
 def main() -> int:
@@ -1800,6 +2224,7 @@ def main() -> int:
     test_usage_json()
     test_close_semantics()
     test_reload_semantics()
+    test_manifest()
     test_analyze_session()
     test_projects()
     test_arg_validation()
@@ -1810,6 +2235,7 @@ def main() -> int:
     test_peer_uid()
     test_render_output_with_warning()
     test_command_flows()
+    test_agentic()
     test_client()
     print("\n%d passed, %d failed" % (PASS, FAIL))
     return 1 if FAIL else 0

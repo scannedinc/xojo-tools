@@ -88,6 +88,31 @@ OTHER VERIFIED BEHAVIOR
     as their example. It returns {} -- no path, no error, no build.
 *   Xojo is single-instance. With several projects open, commands act on the
     frontmost workspace and the protocol gives no way to tell which.
+*   On Windows the IDE QUITS when its last open project closes. A
+    CloseProject(False) + OpenFile(p) script on the only open project kills
+    the IDE before OpenFile runs, so the pre-2026r3 reload holds a
+    placeholder project open across it (2026r3 beta 68031).
+
+RELOAD (Xojo 2026r3; verified on beta 68031, Windows)
+------------------------------------------------------
+*   Str(XojoVersion) prints "2026.03" (2026r2 prints "2026.02"). Neither
+    ReloadProject nor ReloadProjectItem exists before 2026r3; an older IDE
+    rejects the script, so the version gates them.
+*   ReloadProjectItem(path) As Boolean takes the dotted Navigator path --
+    "Utils.Inner.Beta" (folders), "Tools.Gamma" (module namespace) -- or
+    the bare item name, without regard to case. "Utils/Alpha" is not found.
+    It reloads only that item (code and window layout alike), discards that
+    item's unsaved IDE changes without prompting, and sends no load report.
+*   It returns False -- exactly like a missing item -- for a folder and for
+    an external item in XML format (.xojo_xml_code), whose stale copy the
+    IDE keeps. The return value cannot tell those apart, so the manifest does.
+*   ReloadProject DOES reload XML externals. Its reply is the project's load
+    report as a BARE {"loadError": {...}} (not wrapped in openErrors), e.g.
+    an IDE Version Conflict warning, then the script's Print.
+*   Right after ReloadProject the IDE drops its loopback listener for about
+    3s. Discovery waits for it (NO_LISTENER_GRACE) instead of failing.
+*   DoCommand("CheckProjectErrors") crashes beta 68031 on Windows, even on
+    the stock desktop template; analyze is unusable there until a fix ships.
 
 TRANSPORT
 ---------

@@ -174,8 +174,18 @@ def classify(msg: Message) -> Classification:
                               note=sanitize(text))
 
     if key == "loadError":
-        return Classification(Verdict.UNKNOWN, key, layout, payload=payload,
-                              note="loadError: shape is undocumented and unobserved")
+        # ReloadProject (2026r3) reports the reload's load issues as a BARE
+        # loadError -- the same payload an open wraps inside openErrors:
+        #     {"loadError": {"type": "IDE Version Conflict",
+        #                    "projectVersion": "2026.021",
+        #                    "ideVersion": "2026.030", "severity": "warning"}}
+        # Rewrapping each entry lets it take the openErrors path, so a
+        # version conflict on reload is a diagnostic, not an unknown reply.
+        items = payload if isinstance(payload, list) else [payload]
+        wrapped = [{"loadError": i} if isinstance(i, dict) else i for i in items]
+        return Classification(Verdict.OPEN_ERRORS, key, layout, errors=wrapped,
+                              fatal=_has_fatal_open_error(wrapped),
+                              payload=payload)
 
     if "response" not in env:
         return Classification(

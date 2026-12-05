@@ -14,6 +14,7 @@ from .discovery import *  # noqa: F401,F403
 from .classify import *  # noqa: F401,F403
 from .client import *  # noqa: F401,F403
 from .scripts import *  # noqa: F401,F403
+from .manifest import *  # noqa: F401,F403
 from .targets import *  # noqa: F401,F403
 from .diagnostics import *  # noqa: F401,F403
 
