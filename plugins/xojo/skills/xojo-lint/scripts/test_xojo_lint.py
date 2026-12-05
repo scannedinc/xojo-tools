@@ -109,7 +109,7 @@ class XojoLintTests(unittest.TestCase):
             self.assertEqual([item.code for item in diagnostics], ["XJP102"])
             self.assertEqual(diagnostics[0].severity, "warning")
 
-    def test_a_project_saved_by_2026r3_is_known(self) -> None:
+    def test_a_project_saved_by_2026r3_1_is_known(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "Current.xojo_project"
             path.write_text(
