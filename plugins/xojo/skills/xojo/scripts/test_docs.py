@@ -4,8 +4,9 @@
 What they pin:
 
 - prune_stale deletes only generated pages the build no longer produces:
-  current pages and non-.md files survive, and subdirectories emptied by
-  the pruning are removed with their files
+  current pages, non-.md files, and Markdown outside the documentation's
+  own top-level folders survive, and subdirectories emptied by the
+  pruning are removed with their files
 - prune_stale never unlinks a directory that merely ends in .md, and
   compares membership casefolded, so a case-only docname change never
   deletes the live page on a case-insensitive filesystem
@@ -13,6 +14,8 @@ What they pin:
   every inventory page was converted, and survives when sources are
   missing or the inventory yields no pages at all (the mass-deletion
   gates)
+- a repeat run_build is a no-op until the mirror changes or --force is
+  given
 - the numeric argument validators reject nan, inf, and finite values
   large enough to overflow settimeout exactly like inf, while keeping
   their zero semantics apart (pos_float rejects 0, nonneg_float takes it)
@@ -52,7 +55,7 @@ class PruneStaleTests(unittest.TestCase):
         index = self.seed("classes.tsv")
         junk = self.seed("api/.DS_Store")
 
-        pruned = docs.prune_stale(self.dir, {page, members})
+        pruned = docs.prune_stale(self.dir, {page, members}, {"api"})
 
         self.assertEqual(pruned, 2)
         self.assertTrue(page.exists())
@@ -62,11 +65,24 @@ class PruneStaleTests(unittest.TestCase):
         self.assertTrue(index.exists())
         self.assertTrue(junk.exists())
 
+    def test_markdown_outside_the_documentation_folders_survives(self):
+        page = self.seed("api/listbox.md")
+        top = self.seed("notes.md")
+        mine = self.seed("notes/mine.md")
+        stale = self.seed("api/old.md")
+
+        pruned = docs.prune_stale(self.dir, {page}, {"api"})
+
+        self.assertEqual(pruned, 1)
+        self.assertFalse(stale.exists())
+        self.assertTrue(top.exists())
+        self.assertTrue(mine.exists())
+
     def test_emptied_directories_are_removed(self):
         kept = self.seed("api/current.md")
         self.seed("api/deprecated/old/window.md")
 
-        pruned = docs.prune_stale(self.dir, {kept})
+        pruned = docs.prune_stale(self.dir, {kept}, {"api"})
 
         self.assertEqual(pruned, 1)
         # deprecated/ held nothing but the emptied old/, so both go.
@@ -79,7 +95,7 @@ class PruneStaleTests(unittest.TestCase):
         kept = self.seed("api/current.md")
         inside = self.seed("api/foo.md/keep.txt")
 
-        pruned = docs.prune_stale(self.dir, {kept})
+        pruned = docs.prune_stale(self.dir, {kept}, {"api"})
 
         self.assertEqual(pruned, 0)
         self.assertTrue((self.dir / "api/foo.md").is_dir())
@@ -92,7 +108,7 @@ class PruneStaleTests(unittest.TestCase):
         # case-sensitive filesystem the file is merely retained as stale.
         on_disk = self.seed("api/Listbox.md")
 
-        pruned = docs.prune_stale(self.dir, {self.dir / "api/listbox.md"})
+        pruned = docs.prune_stale(self.dir, {self.dir / "api/listbox.md"}, {"api"})
 
         self.assertEqual(pruned, 0)
         self.assertTrue(on_disk.exists())
@@ -143,12 +159,13 @@ class RunBuildPruneGateTests(unittest.TestCase):
             f"{title}\n{'=' * len(title)}\n\nA page.\n", encoding="utf-8"
         )
 
-    def build(self):
+    def build(self, force=False):
         args = argparse.Namespace(
-            source=str(self.source), dest=str(self.dest), include_all=False
+            source=str(self.source), dest=str(self.dest), include_all=False, force=force
         )
-        with contextlib.redirect_stdout(io.StringIO()), \
-                contextlib.redirect_stderr(io.StringIO()):
+        self.out = io.StringIO()
+        with contextlib.redirect_stdout(self.out), \
+                contextlib.redirect_stderr(self.out):
             return docs.run_build(args)
 
     def seed_stale(self, relative="api/old.md"):
@@ -178,6 +195,7 @@ class RunBuildPruneGateTests(unittest.TestCase):
 
         self.assertTrue(stale.exists())
         self.assertTrue((self.dest / "api/listbox.md").is_file())
+        self.assertFalse((self.dest / docs.BUILD_STATE_NAME).exists())
 
     def test_hollow_inventory_disables_pruning(self):
         # Valid zlib, zero parseable pages: absent stays empty too, so only
@@ -190,6 +208,29 @@ class RunBuildPruneGateTests(unittest.TestCase):
 
         self.assertTrue(stale.exists())
         self.assertTrue(other.exists())
+        # An incomplete build is not recorded, so the next run is not a no-op.
+        self.assertFalse((self.dest / docs.BUILD_STATE_NAME).exists())
+
+    def test_repeat_build_is_a_no_op_until_the_mirror_changes(self):
+        self.write_inventory(self.DOCNAMES)
+        for docname in self.DOCNAMES:
+            self.write_source(docname)
+
+        self.assertEqual(self.build(), 0)
+        self.assertIn("Done.", self.out.getvalue())
+        self.assertTrue((self.dest / docs.BUILD_STATE_NAME).is_file())
+
+        self.assertEqual(self.build(), 0)
+        self.assertIn("nothing to do", self.out.getvalue())
+
+        self.assertEqual(self.build(force=True), 0)
+        self.assertIn("Done.", self.out.getvalue())
+
+        # A page the next sync rewrites changes the digest.
+        page = self.source / "_sources" / "api" / "listbox.rst.txt"
+        page.write_text(page.read_text(encoding="utf-8") + "More.\n", encoding="utf-8")
+        self.assertEqual(self.build(), 0)
+        self.assertIn("Done.", self.out.getvalue())
 
 
 class ValidatorTests(unittest.TestCase):
