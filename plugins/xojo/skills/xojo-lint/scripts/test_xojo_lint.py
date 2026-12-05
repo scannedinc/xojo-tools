@@ -109,6 +109,42 @@ class XojoLintTests(unittest.TestCase):
             self.assertEqual([item.code for item in diagnostics], ["XJP102"])
             self.assertEqual(diagnostics[0].severity, "warning")
 
+    def test_a_project_saved_by_2026r3_is_known(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "Current.xojo_project"
+            path.write_text(
+                "Type=Web2\nRBProjectVersion=2026.031\nAgenticMode=True\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(self.validate(path), [])
+
+    def test_a_web_toolbar_item_is_a_code_file(self) -> None:
+        text = (
+            "#tag Toolbar\n"
+            "#tag EndToolbar\n"
+            "#tag Event\n"
+            "\tSub Opening()\n"
+            "\t  MessageBox \"Hello\"\n"
+            "\tEnd Sub\n"
+            "#tag EndEvent\n"
+            "\n"
+            "\n"
+            "#tag Property, Flags = &h21\n"
+            "\tPrivate Untitled1 As Integer\n"
+            "#tag EndProperty\n"
+            "\n"
+            "\n"
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "WebToolbar1.xojo_code"
+            path.write_text(text, encoding="utf-8")
+            self.assertEqual(self.validate(path), [])
+            raw = text.encode("utf-8")
+            document = xojo_lint.TextDocument(text, False, raw)
+            self.assertEqual(
+                xojo_lint.format_document(path, document, xojo_lint.FormatOptions()), raw
+            )
+
     def test_project_item_extra_fields_are_forward_compatible(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "Extra.xojo_project"

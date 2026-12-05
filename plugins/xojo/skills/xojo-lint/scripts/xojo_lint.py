@@ -26,7 +26,7 @@ from typing import Iterable, Iterator, Sequence
 from helptext import HelpConfig, HelpfulParser, help_theme
 
 
-KNOWN_PROJECT_VERSION = Decimal("2026.021")
+KNOWN_PROJECT_VERSION = Decimal("2026.031")
 KNOWN_PROJECT_TYPES = {"Console", "Desktop", "Mobile", "Web", "Web2", "iOS"}
 
 LINT_PROG = "python3 scripts/xojo_lint.py"
@@ -117,6 +117,8 @@ EXPECTED_OUTER_TAGS = {
         "MobileContainer",
         "MobileScreen",
         "Module",
+        # A WebToolbar project item, written by Xojo 2026r3 and later.
+        "Toolbar",
         "WebContainerControl",
         "WebPage",
         "WebStyle",
