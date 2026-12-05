@@ -85,10 +85,13 @@
 				<string>AddressOf</string>
 				<string>Alias</string>
 				<string>And</string>
+				<string>Array</string>
 				<string>As</string>
 				<string>Assigns</string>
 				<string>Attributes</string>
 				<string>Begin</string>
+				<string>BeginDesktopSegmentedButton</string>
+				<string>BeginSegmented</string>
 				<string>Break</string>
 				<string>ByRef</string>
 				<string>ByVal</string>
@@ -118,6 +121,7 @@
 				<string>For</string>
 				<string>Function</string>
 				<string>Get</string>
+				<string>GetTypeInfo</string>
 				<string>Global</string>
 				<string>GoTo</string>
 				<string>Handles</string>
@@ -381,6 +385,7 @@
 				<string>ColorGroup</string>
 				<string>COM</string>
 				<string>COMException</string>
+				<string>ComparisonOptions</string>
 				<string>ConsoleApplication</string>
 				<string>ConstructorInfo</string>
 				<string>CriticalSection</string>
@@ -475,6 +480,7 @@
 				<string>FolderItem</string>
 				<string>FolderItemDialog</string>
 				<string>Font</string>
+				<string>FontUnits</string>
 				<string>FunctionNotFoundException</string>
 				<string>GameInputDevice</string>
 				<string>GameInputElement</string>
@@ -727,6 +733,7 @@
 				<string>StyleRun</string>
 				<string>System</string>
 				<string>TCPSocket</string>
+				<string>TextAlignments</string>
 				<string>TextConverter</string>
 				<string>TextEncoding</string>
 				<string>TextInputStream</string>
@@ -852,6 +859,7 @@
 				<string>XMLStyleSheet</string>
 				<string>XMLTextNode</string>
 				<string>XMLXsltHandler</string>
+				<string>XojoCloud</string>
 				<string>XojoScript</string>
 				<string>XojoScriptAlreadyRunningException</string>
 				<string>XojoScriptException</string>
@@ -903,44 +911,50 @@
             Delegate[ \t]+(?:Sub|Function)
         |
             (?# Event definition, one line)
-            (?:(?:Public|Protected|Private|Attributes[ \t]*\([^)]*\))[ \t]+)*
+            (?:(?:Public|Protected|Private|Attributes[ \t]*\((?:"(?:""|[^"\r\n])*"|[^)"\r\n])*\))[ \t]+)*
             Event
         |
             (?# Class, Module or Interface declaration, one line)
-            (?:(?:Public|Protected|Private|Attributes[ \t]*\([^)]*\))[ \t]+)*
+            (?:(?:Public|Protected|Private|Attributes[ \t]*\((?:"(?:""|[^"\r\n])*"|[^)"\r\n])*\))[ \t]+)*
             (?:Class|Module|Interface)
         |
             (?# Handlers of a placed control, one line)
             \#tag[ \t]+Events
         |
             (?# Named regions of the project text format, one line)
-            \#tag[ \t]+(?:Constant|Enum|Structure|Note),[ \t]*Name[ \t]*=
+            \#tag[ \t]+(?:Constant|Enum|Structure),[ \t]*Name[ \t]*=
+        |
+            (?# Named note, through its EndNote, so that its text is not scanned)
+            \#tag(?=[ \t]+(?P<note>Note),)(?:[ \t]+Note,[ \t]*Name[ \t]*=)?
         |
             (?# Connection set, named by its Name line)
-            Begin[ \t]+ConnectionSet[ \t]*\n(?:[ \t]*\w+[ \t]*=.*\n)*?[ \t]*Name[ \t]*=
+            Begin[ \t]+ConnectionSet[ \t]*[\r\n]+
+            (?:[ \t]*\w+[ \t]*=[^\r\n]*[\r\n]+)*?
+            [ \t]*Name[ \t]*=
         |
             (?# Designer object, one line)
-            Begin[ \t]+\S+
+            Begin(?:Segmented|DesktopSegmentedButton)?[ \t]+\S+
         |
             (?# Method, menu handler or event handler, through its End)
-            (?:(?:Public|Protected|Private|Global|Shared|Attributes[ \t]*\([^)]*\))[ \t]+)*
+            (?:(?:Public|Protected|Private|Global|Shared|Attributes[ \t]*\((?:"(?:""|[^"\r\n])*"|[^)"\r\n])*\))[ \t]+)*
             (?P<body>Sub|Function)
         )
-        [ \t]+
+        [ \t]+"?
         (?P<function_name>[A-Za-z_][A-Za-z0-9_]*)
         .*
         (?:
             (?s:.*?)
-            ^[ \t]*End[ \t]+(?P=body)\b
+            ^[ \t]*(?:End[ \t]+(?P=body)|\#tag[ \t]+End(?P=note))\b
         )?
     )
 )
 ]]></string>
 		<key>Skip Pattern</key>
-		<string><![CDATA[(?x:
+		<string><![CDATA[(?xi:
     (?P>comment)    |
     (?P>string)     |
-    (?P>number)
+    (?P>number)     |
+    ^[ \t]*\#tag[ \t]+Note[ \t]*$(?s:.*?)^[ \t]*\#tag[ \t]+EndNote\b
 )
 ]]></string>
 	</dict>

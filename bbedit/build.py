@@ -58,14 +58,15 @@ EXTENSIONS = [
 ]
 
 # Xojo language keywords, including the ones that only occur in serialized
-# declarations (Delegate, Handles) and in designer blocks (Begin).
+# declarations (Delegate, Handles) and in designer blocks (the Begin words).
 KEYWORDS = """
-    AddHandler AddressOf Alias And As Assigns Attributes Begin Break ByRef
-    ByVal Call Case Catch Class Const Continue CType Declare Delegate Dim Do
-    DownTo Each Else ElseIf End Enum Event Exception Exit Extends False
-    Finally For Function Get Global GoTo Handles If Implements In Inherits
-    Interface Is IsA Lib Loop Me Mod Module New Next Nil Not Optional Or
-    ParamArray Private Property Protected Public Raise RaiseEvent Redim Rem
+    AddHandler AddressOf Alias And Array As Assigns Attributes Begin
+    BeginDesktopSegmentedButton BeginSegmented Break ByRef ByVal Call Case
+    Catch Class Const Continue CType Declare Delegate Dim Do DownTo Each Else
+    ElseIf End Enum Event Exception Exit Extends False Finally For Function
+    Get GetTypeInfo Global GoTo Handles If Implements In Inherits Interface
+    Is IsA Lib Loop Me Mod Module New Next Nil Not Optional Or ParamArray
+    Private Property Protected Public Raise RaiseEvent Redim Rem
     RemoveHandler Return Select Selector Self Set Shared Soft Static Step
     Structure Sub Super Then To True Try Until Using Var WeakAddressOf Wend
     While Xor
@@ -75,9 +76,8 @@ KEYWORDS = """
 # identifier character class includes "#" so these are matched whole.
 PREPROCESSOR = ["#If", "#ElseIf", "#Else", "#EndIf", "#Pragma", "#tag"]
 
-# The project manifest is a separate language: Key=Value lines, no code, no
-# comments, and unquoted values. The current spelling and the legacy Real
-# Studio spelling of the manifest share the grammar.
+# The project manifest is a separate language: Key=Value lines with no code,
+# comments or quoting. The legacy .rbvcp spelling shares the grammar.
 PROJECT_DISPLAY_NAME = "Xojo Project"
 PROJECT_LANGUAGE_CODE = "XoPr"
 PROJECT_EXTENSIONS = ["xojo_project", "rbvcp"]
@@ -133,7 +133,7 @@ def read_index():
             "first (see the docstring of this script)"
         )
     with INDEX.open(newline="", encoding="utf-8") as handle:
-        return list(csv.DictReader(handle, delimiter="\t"))
+        return list(csv.DictReader(handle, delimiter="\t", quoting=csv.QUOTE_NONE))
 
 
 def simple_name(name):
@@ -141,12 +141,20 @@ def simple_name(name):
     return name.replace("_", "").isalnum() and name[0].isalpha()
 
 
+CLASS_KINDS = ("Class", "Module", "Interface", "Class Interface", "Enumeration")
+
+
 def collect(rows):
     """Split the index into the lists the module colors, minus deprecations."""
     types, functions, constants, classes = set(), set(), set(), set()
     for row in rows:
         name, kind, flags = row["name"], row["kind"], row["flags"]
-        if "deprecated" in flags or not simple_name(name):
+        if "deprecated" in flags:
+            continue
+        if kind in CLASS_KINDS:
+            # "System.DeviceData" and "XojoCloud Namespace" color as their first word.
+            name = name.replace(".", " ").split()[0]
+        if not simple_name(name):
             continue
         if kind == "DataType":
             types.add(name)
@@ -154,7 +162,7 @@ def collect(rows):
             functions.add(name)
         elif kind == "Constant":
             constants.add(name)
-        elif kind in ("Class", "Module", "Interface", "Class Interface"):
+        elif kind in CLASS_KINDS:
             classes.add(name)
     return types, functions, constants, classes
 
@@ -225,8 +233,11 @@ NUMBER_PATTERN = r"""
 )
 """
 
-# Only Sub and Function capture "body", and a backreference to an unset group
-# never matches, so the optional tail to "End ..." applies to them alone.
+# An attribute list. A quoted value may hold a closing parenthesis.
+ATTRIBUTES = r'''Attributes[ \t]*\((?:"(?:""|[^"\r\n])*"|[^)"\r\n])*\)'''
+
+# A backreference to an unset group never matches, so the optional tail runs
+# to "End Sub", "End Function" or "#tag EndNote" only for the entry it closes.
 FUNCTION_PATTERN = r"""
 (?xi:
     (?P<function>
@@ -241,52 +252,57 @@ FUNCTION_PATTERN = r"""
             Delegate[ \t]+(?:Sub|Function)
         |
             (?# Event definition, one line)
-            (?:(?:Public|Protected|Private|Attributes[ \t]*\([^)]*\))[ \t]+)*
+            (?:(?:Public|Protected|Private|@ATTRIBUTES@)[ \t]+)*
             Event
         |
             (?# Class, Module or Interface declaration, one line)
-            (?:(?:Public|Protected|Private|Attributes[ \t]*\([^)]*\))[ \t]+)*
+            (?:(?:Public|Protected|Private|@ATTRIBUTES@)[ \t]+)*
             (?:Class|Module|Interface)
         |
             (?# Handlers of a placed control, one line)
             \#tag[ \t]+Events
         |
             (?# Named regions of the project text format, one line)
-            \#tag[ \t]+(?:Constant|Enum|Structure|Note),[ \t]*Name[ \t]*=
+            \#tag[ \t]+(?:Constant|Enum|Structure),[ \t]*Name[ \t]*=
+        |
+            (?# Named note, through its EndNote, so that its text is not scanned)
+            \#tag(?=[ \t]+(?P<note>Note),)(?:[ \t]+Note,[ \t]*Name[ \t]*=)?
         |
             (?# Connection set, named by its Name line)
-            Begin[ \t]+ConnectionSet[ \t]*\n(?:[ \t]*\w+[ \t]*=.*\n)*?[ \t]*Name[ \t]*=
+            Begin[ \t]+ConnectionSet[ \t]*[\r\n]+
+            (?:[ \t]*\w+[ \t]*=[^\r\n]*[\r\n]+)*?
+            [ \t]*Name[ \t]*=
         |
             (?# Designer object, one line)
-            Begin[ \t]+\S+
+            Begin(?:Segmented|DesktopSegmentedButton)?[ \t]+\S+
         |
             (?# Method, menu handler or event handler, through its End)
-            (?:(?:Public|Protected|Private|Global|Shared|Attributes[ \t]*\([^)]*\))[ \t]+)*
+            (?:(?:Public|Protected|Private|Global|Shared|@ATTRIBUTES@)[ \t]+)*
             (?P<body>Sub|Function)
         )
-        [ \t]+
+        [ \t]+"?
         (?P<function_name>[A-Za-z_][A-Za-z0-9_]*)
         .*
         (?:
             (?s:.*?)
-            ^[ \t]*End[ \t]+(?P=body)\b
+            ^[ \t]*(?:End[ \t]+(?P=body)|\#tag[ \t]+End(?P=note))\b
         )?
     )
 )
-"""
+""".replace("@ATTRIBUTES@", ATTRIBUTES)
 
+# An unnamed note, as on a computed property, is skipped whole and not listed.
 SKIP_PATTERN = r"""
-(?x:
+(?xi:
     (?P>comment)    |
     (?P>string)     |
-    (?P>number)
+    (?P>number)     |
+    ^[ \t]*\#tag[ \t]+Note[ \t]*$(?s:.*?)^[ \t]*\#tag[ \t]+EndNote\b
 )
 """
 
-# A project item row: Kind=Name;RelativePath;&hID;&hParentID;Boolean. The
-# shape, not a list of kinds, decides, so a new kind still navigates. The
-# name keeps its spaces and slashes. A CR-only manifest is scanned line by
-# line as well, hence the classes that exclude both line-ending characters.
+# A project item row: Kind=Name;RelativePath;&hID;&hParentID;Boolean, then
+# any further fields. The shape decides, so a new kind still navigates.
 PROJECT_FUNCTION_PATTERN = r"""
 (?xi:
     (?P<function>
@@ -295,7 +311,7 @@ PROJECT_FUNCTION_PATTERN = r"""
         ;[^;\r\n]*
         ;&h[0-9a-f]+
         ;&h[0-9a-f]+
-        ;(?:true|false)[ \t]*$
+        ;(?:true|false)(?:;[^;\r\n]*)*[ \t]*$
     )
 )
 """
@@ -305,10 +321,7 @@ def cdata(pattern):
     return f"<string><![CDATA[{pattern.strip()}\n]]></string>"
 
 
-def render(types, functions, constants, classes):
-    keywords, types, functions, constants, classes = dedupe(
-        KEYWORDS, types, functions, constants, classes
-    )
+def render(keywords, types, functions, constants, classes):
     return f"""<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -398,8 +411,7 @@ def render(types, functions, constants, classes):
 """
 
 
-def render_project():
-    keys, kinds = dedupe(PROJECT_KEYS, PROJECT_KINDS)
+def render_project(keys, kinds):
     return f"""<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -466,17 +478,23 @@ def render_project():
 
 
 def main():
-    types, functions, constants, classes = collect(read_index())
-    OUTPUT.write_text(render(types, functions, constants, classes), encoding="utf-8")
+    # The totals are counted after the lists drop each other's duplicates.
+    keywords, types, functions, constants, classes = dedupe(
+        KEYWORDS, *collect(read_index())
+    )
+    OUTPUT.write_text(
+        render(keywords, types, functions, constants, classes), encoding="utf-8"
+    )
     print(
-        f"wrote {OUTPUT.relative_to(ROOT)}: {len(KEYWORDS)} keywords, "
+        f"wrote {OUTPUT.relative_to(ROOT)}: {len(keywords)} keywords, "
         f"{len(types)} types, {len(functions)} functions, "
         f"{len(constants)} constants, {len(classes)} classes"
     )
-    PROJECT_OUTPUT.write_text(render_project(), encoding="utf-8")
+    keys, kinds = dedupe(PROJECT_KEYS, PROJECT_KINDS)
+    PROJECT_OUTPUT.write_text(render_project(keys, kinds), encoding="utf-8")
     print(
-        f"wrote {PROJECT_OUTPUT.relative_to(ROOT)}: {len(PROJECT_KEYS)} keys, "
-        f"{len(PROJECT_KINDS)} kinds"
+        f"wrote {PROJECT_OUTPUT.relative_to(ROOT)}: {len(keys)} keys, "
+        f"{len(kinds)} kinds"
     )
 
 

@@ -15,9 +15,9 @@ If a file does not color after the relaunch, check the language popup in the win
 
 ## What Xojo colors
 
-- **Keywords** — the Xojo language keywords and the built-in data types, plus `Begin`, which pairs with `End` in designer blocks.
+- **Keywords** — the Xojo language keywords and the built-in data types, plus `Begin`, which pairs with `End` in designer blocks, and the joined spellings the IDE writes for segmented controls, such as `BeginSegmented`.
 - **Preprocessor** — the compiler directives `#If`, `#ElseIf`, `#Else`, `#EndIf` and `#Pragma`, and the `#tag` region markers of the project text format.
-- **Predefined names** — the global functions, the compiler constants such as `TargetMacOS`, and every class, module and interface in the current documentation.
+- **Predefined names** — the global functions, the compiler constants such as `TargetMacOS`, and every class, module, interface and enumeration in the current documentation. A dotted name such as `System.DeviceData` colors as its first word.
 - **Comments** — `//` and `'` to the end of the line, and `Rem` when it starts a statement.
 - **Strings** — double-quoted, with the doubled quote `""` as the only escape. A string that is missing its closing quote ends at the end of the line.
 - **Numbers** — decimals with an optional exponent, and the `&h`, `&b`, `&o`, `&c` and `&u` literals.
@@ -28,17 +28,17 @@ Comments are spell-checked and code is not. Un/Comment Selection uses `//`. The 
 
 ## Function navigation and folding
 
-The function popup lists, and folding covers, the body of every method, event handler and menu handler, from its `Sub` or `Function` line to its `End`. It also lists, as one-line entries, each `Declare`, delegate declaration, event definition, class, module and interface declaration, each `#tag Events` block for a placed control, each named constant, enumeration, structure and note, each `Begin` line of a designer object, so a window's controls show up by name, and each connection set of a database connection, under the name on its `Name` line. The one-line entries deliberately span only their own line: a class that spanned its whole body would hide the methods inside it, because BBEdit does not look for functions inside a function.
+The function popup lists, and folding covers, the body of every method, event handler and menu handler, from its `Sub` or `Function` line to its `End`. It also lists, as one-line entries, each `Declare`, delegate declaration, event definition, class, module and interface declaration, each `#tag Events` block for a placed control, each named constant, enumeration and structure, each `Begin` line of a designer object, so a window's controls show up by name, and each connection set of a database connection, under the name on its `Name` line. The one-line entries deliberately span only their own line: a class that spanned its whole body would hide the methods inside it, because BBEdit does not look for functions inside a function. A named note is the opposite case on purpose: its entry spans the whole note, so the note folds and a line of its text that reads like a declaration is not listed. A note without a name, as on a computed property, is skipped and not listed.
 
 ## What Xojo Project colors
 
-The manifest has no comments, strings or code, so the Xojo rules would misfire on it: an apostrophe in an app name would comment out the rest of the line. The manifest module colors the parts of a line that have a fixed vocabulary and leaves the free text alone.
+The manifest has no comments, strings or code, so the Xojo rules would misfire on it: an apostrophe in an app name would comment out the rest of the line. The manifest module colors only words from a fixed vocabulary, and numbers.
 
 - **Keywords** — the header keys and every known setting key, such as `Type`, `BuildFlags` and `OSXBundleID`. A key that stays uncolored is one the format reference does not know yet.
 - **Predefined names** — the kind at the start of a project item row, such as `Class`, `DesktopWindow` and `Folder`, including the legacy spellings, plus `True` and `False`.
 - **Numbers** — the `&h` item IDs and the plain integers and decimals of the settings.
 
-The `=` and `;` delimiters, the item names and paths, and free-text values keep the plain text color. The function popup lists every project item by name, from its `Kind=Name;Path;&hID;&hParentID;Boolean` row, so a window, class or folder is one click away. Un/Comment Selection does nothing, because the format has no comments.
+The `=` and `;` delimiters and most names, paths and free-text values keep the plain text color. A codeless language module cannot tie a color to a position on the line, so a key or kind word also colors where it occurs inside an item name or a path, and digits color inside a free-text value; a three-part version such as `1.0.3` colors only in part. The function popup lists every project item by name, from its `Kind=Name;Path;&hID;&hParentID;Boolean` row, with or without the further fields that a picture row carries, so a window, class or folder is one click away. Un/Comment Selection does nothing, because the format has no comments.
 
 ## Regenerating the modules
 
