@@ -1484,27 +1484,13 @@ def sort_section(items: list[Item]) -> list[Item]:
     return result
 
 
-def order_sections(found: list[list[Item]]) -> list[list[Item]]:
-    """The sections in the order of the format. Where Using stands among
-    structures and enumerations is not established, so it stays as found
-    relative to them.
+def blank_lines_between(before: Item, after: Item) -> int:
+    """One inside a section and two between sections. Using after an
+    enumeration is the exception and takes one.
     """
-    wanted = sorted(found, key=lambda group: SECTION_ORDER.index(group[0].section))
-    names = [group[0].section for group in found]
-    if "using" not in names or not {"structure", "enum"} & set(names):
-        return wanted
-    using = found[names.index("using")]
-    before = sum(
-        1 for name in names[: names.index("using")] if name in ("structure", "enum")
-    )
-    wanted.remove(using)
-    first = next(
-        index
-        for index, group in enumerate(wanted)
-        if group[0].section in ("structure", "enum")
-    )
-    wanted.insert(first + before, using)
-    return wanted
+    if before.section == after.section:
+        return 1
+    return 1 if (before.section, after.section) == ("enum", "using") else 2
 
 
 def out_of_order(found: Sequence, wanted: Sequence) -> list[tuple[int, int]]:
@@ -1588,7 +1574,9 @@ def layout_code_region(
         found_sections = [
             group for group in groups if group is anchors[group[0].section]
         ]
-        wanted_sections = order_sections(found_sections)
+        wanted_sections = sorted(
+            found_sections, key=lambda group: SECTION_ORDER.index(group[0].section)
+        )
         for position, rank in out_of_order(found_sections, wanted_sections):
             section = found_sections[position][0].section
             where = (
@@ -1639,13 +1627,13 @@ def layout_code_region(
         for before, after in zip(run, run[1:]):
             found = after.region.start - before.region.end - 1
             same = before.section == after.section
-            expected = 1 if same else 2
+            expected = blank_lines_between(before, after)
             if found != expected and id(after) not in apart and id(before) not in apart:
                 issues.append(
                     LayoutIssue(
                         after.region.start + 1,
                         "XJF101",
-                        f"expected {expected} blank line{'' if same else 's'} before "
+                        f"expected {expected} blank line{'' if expected == 1 else 's'} before "
                         f"{after.label} ("
                         + ("same section" if same else "new section")
                         + f"), found {found}",
@@ -1655,8 +1643,7 @@ def layout_code_region(
         for position, item in enumerate(wanted):
             if position:
                 ending = split_line_ending(output[-1])[1] or "\n"
-                same = wanted[position - 1].section == item.section
-                output.extend([ending] * (1 if same else 2))
+                output.extend([ending] * blank_lines_between(wanted[position - 1], item))
             output.extend(lines[item.region.start : item.region.end + 1])
         stop = run[-1].region.end + 1
         # The region closes on two blank lines, or on none after ViewBehavior.

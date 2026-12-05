@@ -53,9 +53,9 @@ Xojo writes the items of a file in a fixed order, and `check` warns when a file 
 
 - `XJT103`: an item in a code region is out of name order within its section. The message names the item and the item it belongs after. Constants, methods, properties, menu handlers, enumerations, structures, event definitions, notes, and the events a type implements are each ordered by name; overloads are then ordered by their parameter lists, and by return type when the lists tie.
 - `XJT104`: an item stands apart from the rest of its section, for example a method added after the properties. The largest group of adjacent items of one kind marks where the section is.
-- `XJT105`: a whole section is out of order. The sections stand in this order: implemented events, menu handlers, methods, event definitions, notes, properties, constants, structures, enumerations, `#tag Using`, and `#tag ViewBehavior` last. Where `#tag Using` stands among structures and enumerations is not established, so it keeps its place relative to them.
+- `XJT105`: a whole section is out of order. The sections stand in this order: implemented events, menu handlers, methods, event definitions, notes, properties, constants, structures, enumerations, `#tag Using`, and `#tag ViewBehavior` last.
 - `XJB101`: a property line in a designer `Begin` block is out of name order.
-- `XJF101`: the wrong number of blank lines between two items, or after the last item. The format uses one blank line inside a section and two between sections. A code region closes on two blank lines, or on none when `#tag ViewBehavior` is its last item.
+- `XJF101`: the wrong number of blank lines between two items, or after the last item. The format uses one blank line inside a section and two between sections, except that only one stands between an enumeration and a `#tag Using` region. A code region closes on two blank lines, or on none when `#tag ViewBehavior` is its last item.
 
 `format` repairs all five. It moves a whole item, a whole section, or a whole property line and changes nothing inside one. It never moves an item to another section.
 

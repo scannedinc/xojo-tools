@@ -902,13 +902,11 @@ class LayoutTests(unittest.TestCase):
             [using.format("Zed"), using.format("Alpha")],
             [VIEW_BEHAVIOR],
         ]
-        wanted = code_class(*sections)
+        # One blank line, not two, stands between an enumeration and Using.
+        wanted = code_class(*sections).replace("EndEnum\n\n\n", "EndEnum\n\n")
         self.assert_untouched(wanted)
         formatted, codes = self.layout(code_class(*reversed(sections)))
-        # Found ahead of the structures, Using stays ahead of them.
-        self.assertEqual(
-            formatted, code_class(*sections[:7], sections[9], *sections[7:9], sections[10])
-        )
+        self.assertEqual(formatted, wanted)
         self.assertEqual(codes.count("XJT105"), len(sections) - 1)
 
         found = code_class([stored("Value")], [method("Sub Run()")], [VIEW_BEHAVIOR])
@@ -922,22 +920,24 @@ class LayoutTests(unittest.TestCase):
             [(13, "the property section is out of order; it belongs after the method section")],
         )
 
-    def test_using_stays_as_found_among_structures_and_enumerations(self) -> None:
+    def test_using_follows_enumerations_on_one_blank_line(self) -> None:
         def tagged(kind: str, name: str) -> str:
             return f"\t#tag {kind}, Name = {name}, Flags = &h0\n\t\tA\n\t#tag End{kind}\n"
 
-        using = ["\t#tag Using, Name = Zed\n\t#tag EndUsing\n"]
-        structure = [tagged("Structure", "Point")]
-        enum = [tagged("Enum", "Colors")]
-        for middle in ([using, structure, enum], [structure, using, enum], [structure, enum, using]):
-            with self.subTest(middle=middle):
-                wanted = code_class([constant("kOne")], *middle, [VIEW_BEHAVIOR])
-                self.assert_untouched(wanted)
-                # Using still follows the constants, and the rest still sorts.
-                found = code_class(middle[0], [constant("kOne")], *middle[1:], [VIEW_BEHAVIOR])
+        using = "\t#tag Using, Name = Zed\n\t#tag EndUsing\n"
+        structure = tagged("Structure", "Point")
+        enum = tagged("Enum", "Colors")
+        prefix = "#tag Class\nProtected Class Thing\n"
+        wanted = prefix + structure + "\n\n" + enum + "\n" + using + "\n\nEnd Class\n#tag EndClass\n"
+        self.assert_untouched(wanted)
+        for order in ([using, structure, enum], [structure, using, enum]):
+            with self.subTest(order=order):
+                found = code_class(*[[item] for item in order])
                 self.assertEqual(self.layout(found)[0], wanted)
-        found = code_class(enum, using, structure)
-        self.assertEqual(self.layout(found)[0], code_class(structure, using, enum))
+        self.assertEqual(self.layout(wanted.replace(enum + "\n", enum + "\n\n"))[1], ["XJF101"])
+        # Two blank lines after anything else.
+        self.assert_untouched(code_class([structure], [using]))
+        self.assert_untouched(code_class([constant("kOne")], [using]))
 
     def test_a_new_section_at_the_end_moves_to_its_place(self) -> None:
         wanted = code_class([method("Sub Run()")], [stored("Value")], [VIEW_BEHAVIOR])
