@@ -31,7 +31,7 @@ Blank lines inside a code region are structural. A code region — the body of `
 - one blank line between two item regions in the same run;
 - two blank lines wherever the run changes.
 
-Stored properties and computed properties form a single run, and so do methods, external methods and delegate declarations. Every other item kind is a run of its own: implemented events, event definitions, menu handlers, constants, enumerations, structures, notes, and `#tag Using`. A closing `#tag ViewBehavior` counts as one more run, so two blank lines separate it from the item above it and none precede it when it is the region's only content.
+Stored properties and computed properties form a single run, and so do methods, external methods and delegate declarations. Every other item kind is a run of its own: implemented events, event definitions, menu handlers, constants, enumerations, structures, notes, and `#tag Using`. A closing `#tag ViewBehavior` counts as one more run, so two blank lines separate it from the item above it and none precede it when it is the region's only content. One pair of runs is the exception: a `#tag Using` region that follows an enumeration is separated from it by one blank line, as if the two were one run. After a constant, a property, a method or a structure it takes the usual two.
 
 The runs stand in one order: implemented events, menu handlers, methods, event definitions, notes, properties, constants, structures, enumerations, `#tag Using`, and `#tag ViewBehavior` last. A region holds at most one run of each kind, so two items of one kind are never separated by an item of another. A writer adding the first item of a kind to a region places its run at that kind's position in this order, and a writer adding an item of a kind the region already holds adds it to the existing run.
 
@@ -80,7 +80,7 @@ A classic `PagePanel` or `TabPanel` is observed to state its selected panel as `
 
 ### Item order inside a code region
 
-A code region states its constants, its methods, its properties, its menu handlers, its enumerations, its structures, its event definitions and its notes each in name order, using the same comparison a `Begin` block uses for its properties: case-insensitive, with an underscore sorting after every letter. `MakeObjectFromClassMethod` therefore precedes `m_blackColor`, and `ExecuteJavascriptXC` precedes `ExecuteJavascript_Result`. Stored and computed properties share one run and are ordered together, so a `#tag ComputedProperty` may stand between two `#tag Property` regions.
+A code region states its constants, its methods, its properties, its menu handlers, its enumerations, its structures, its event definitions, its notes and its `#tag Using` regions each in name order, using the same comparison a `Begin` block uses for its properties: case-insensitive, with an underscore sorting after every letter. `MakeObjectFromClassMethod` therefore precedes `m_blackColor`, and `ExecuteJavascriptXC` precedes `ExecuteJavascript_Result`. Stored and computed properties share one run and are ordered together, so a `#tag ComputedProperty` may stand between two `#tag Property` regions.
 
 Overloads share a name and are ordered among themselves by their parameter lists, each read as a single text: one class states `IndexOf` for a `DesktopRadioGroup`, then a `RowSet`, then a `WebRadioGroup`, where the project holds them in another order entirely. An external method is ordered by its parameter list in the same way.
 

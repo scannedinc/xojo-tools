@@ -43,7 +43,7 @@ A file-level `Using` clause is serialized as an empty named region within the cl
 #tag EndUsing
 ```
 
-The region appears after ordinary members and before `ViewBehavior` when that region is present. Repeated file-level clauses are repeated `Using` regions in source order, with no enclosing collection or count field. A method-local `Using Utilities` statement remains ordinary source text inside its `Method` region.
+The region appears after every other member, structures and enumerations included, and before `ViewBehavior` when that region is present. Its place does not depend on the namespace's name: `Using Alpha` follows an enumeration named `Mode`. Repeated file-level clauses are repeated `Using` regions in name order, with no enclosing collection or count field. A method-local `Using Utilities` statement remains ordinary source text inside its `Method` region.
 
 In XML each clause is a `Using` element containing `ItemName`. In RbBF it is a `USng` group whose `name` record contains the namespace.
 
