@@ -887,7 +887,6 @@ class LayoutTests(unittest.TestCase):
             closer = kind.split(",")[0]
             return f"\t#tag {kind}\n\t\t{declaration}\n\t#tag End{closer}\n"
 
-        # Using and ViewBehavior items keep the order they are found in.
         using = "\t#tag Using, Name = {}\n\t#tag EndUsing\n"
         sections = [
             [body("Event", "Sub Opening()")],
@@ -899,7 +898,7 @@ class LayoutTests(unittest.TestCase):
             [constant("kOne")],
             [tagged("Structure", "Point")],
             [tagged("Enum", "Colors")],
-            [using.format("Zed"), using.format("Alpha")],
+            [using.format("Alpha"), using.format("Zed")],
             [VIEW_BEHAVIOR],
         ]
         # One blank line, not two, stands between an enumeration and Using.
@@ -938,6 +937,15 @@ class LayoutTests(unittest.TestCase):
         # Two blank lines after anything else.
         self.assert_untouched(code_class([structure], [using]))
         self.assert_untouched(code_class([constant("kOne")], [using]))
+
+    def test_using_clauses_sort_by_name(self) -> None:
+        using = "\t#tag Using, Name = {}\n\t#tag EndUsing\n"
+        wanted = code_class([using.format(name) for name in ("Alpha", "middle", "Utilities")])
+        self.assert_untouched(wanted)
+        found = code_class([using.format(name) for name in ("middle", "Utilities", "Alpha")])
+        formatted, codes = self.layout(found)
+        self.assertEqual(formatted, wanted)
+        self.assertEqual(codes, ["XJT103"])
 
     def test_a_new_section_at_the_end_moves_to_its_place(self) -> None:
         wanted = code_class([method("Sub Run()")], [stored("Value")], [VIEW_BEHAVIOR])

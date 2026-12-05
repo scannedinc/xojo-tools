@@ -269,10 +269,10 @@ SECTION_ORDER = (
     "view behavior",
 )
 # Sections whose items keep the order they are found in.
-UNSORTED_SECTIONS = {"using", "view behavior"}
+UNSORTED_SECTIONS = {"view behavior"}
 # Modifiers that join the type when they open a parameter list.
 LEADING_MODIFIERS = {"assigns", "byref", "byval", "extends"}
-METADATA_NAMED_TAGS = {"Constant", "Enum", "Note", "Structure"}
+METADATA_NAMED_TAGS = {"Constant", "Enum", "Note", "Structure", "Using"}
 # Designer families whose Begin blocks state properties in name order. Menus,
 # toolbars, build steps, layouts and connections use fixed sequences instead.
 SORTED_BLOCK_TAGS = {
