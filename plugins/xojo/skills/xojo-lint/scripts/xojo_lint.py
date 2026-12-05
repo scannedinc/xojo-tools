@@ -235,6 +235,60 @@ DESIGNER_TAGS = {
     "iOSLayout",
 }
 
+# Regions whose direct children are a type's item regions.
+CODE_REGION_TAGS = {"Class", "Interface", "Module", "ScreenCode", "WindowCode"}
+# Item kinds that share a section are ordered together.
+ITEM_SECTIONS = {
+    "ComputedProperty": "property",
+    "Constant": "constant",
+    "DelegateDeclaration": "method",
+    "Enum": "enum",
+    "Event": "event",
+    "ExternalMethod": "method",
+    "Hook": "event definition",
+    "MenuHandler": "menu handler",
+    "Method": "method",
+    "Note": "note",
+    "Property": "property",
+    "Structure": "structure",
+    "Using": "using",
+    "ViewBehavior": "view behavior",
+}
+# The order the sections of a code region stand in.
+SECTION_ORDER = (
+    "event",
+    "menu handler",
+    "method",
+    "event definition",
+    "note",
+    "property",
+    "constant",
+    "structure",
+    "enum",
+    "using",
+    "view behavior",
+)
+# Sections whose items keep the order they are found in.
+UNSORTED_SECTIONS = {"view behavior"}
+# Modifiers that join the type when they open a parameter list.
+LEADING_MODIFIERS = {"assigns", "byref", "byval", "extends"}
+METADATA_NAMED_TAGS = {"Constant", "Enum", "Note", "Structure", "Using"}
+# Designer families whose Begin blocks state properties in name order. Menus,
+# toolbars, build steps, layouts and connections use fixed sequences instead.
+SORTED_BLOCK_TAGS = {
+    "DesktopWindow",
+    "IOSContainerControl",
+    "IOSLaunchScreen",
+    "IOSView",
+    "MobileContainer",
+    "MobileScreen",
+    "Report",
+    "WebContainerControl",
+    "WebPage",
+    "Window",
+    "iOSLaunchScreen",
+}
+
 TAG_RE = re.compile(r"^(?P<indent>[ \t]*)#(?P<word>tag)\s+(?P<body>.*?)[ \t]*$", re.I)
 TAG_KIND_RE = re.compile(
     r"^(?P<kind>[A-Za-z][A-Za-z0-9]*)(?P<tail>(?:\s+.*|\s*,.*|\s*=.*)?)$"
@@ -253,6 +307,27 @@ ITEM_ROW_RE = re.compile(
 )
 KEY_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
 MERGE_MARKER_RE = re.compile(r"^(?:<{7}|={7}|>{7})(?:\s|$)")
+PROPERTY_LINE_RE = re.compile(r"^[ \t]*(?P<key>[A-Za-z_][A-Za-z0-9_]*)[ \t]*=")
+BAND_BEGIN_RE = re.compile(r"^[ \t]*Begin[ \t]{2,}\S")
+METADATA_NAME_RE = re.compile(r",\s*Name\s*=\s*(?P<name>[^,]*?)\s*(?:,|$)")
+ATTRIBUTES_RE = re.compile(r"^\s*Attributes\s*\(", re.I)
+DECLARATION_WORDS = r"(?:(?:Public|Private|Protected|Global|Shared|Static|Soft|Declare|Delegate)\s+)*"
+PROCEDURE_RE = re.compile(
+    r"^" + DECLARATION_WORDS + r"(?P<word>Sub|Function|Event)\s+"
+    r"(?P<name>[^\s(]+)(?P<rest>.*)$",
+    re.I,
+)
+PROPERTY_DECLARATION_RE = re.compile(
+    r"^" + DECLARATION_WORDS + r"(?P<name>[^\s(=]+)", re.I
+)
+PARAMETER_RE = re.compile(
+    r"^(?P<modifiers>(?:(?:Optional|ByRef|ByVal|Extends|Assigns|ParamArray)\s+)*)"
+    r"(?P<name>[^\s(]+?)\s*(?P<array>\([^)]*\))?\s+As\s+(?P<type>.+)$",
+    re.I,
+)
+RETURN_TYPE_RE = re.compile(
+    r"^\s*As\s+(?P<type>[^\s(]+(?:\s*\.\s*[^\s(]+)*)\s*(?P<array>\()?", re.I
+)
 
 
 @dataclass(frozen=True)
@@ -609,6 +684,8 @@ def validate_tagged_text(
         path, document.text, warn_unknown=warn_unknown
     )
     diagnostics.extend(validate_begin_blocks(path, document.text))
+    if not any(item.severity == "error" for item in diagnostics):
+        diagnostics.extend(validate_layout(path, document.text))
     outer = next((token for token in tokens if not token.closing and token.depth == 0), None)
     if outer is None:
         diagnostics.append(diagnostic(path, "XJT005", "missing outer #tag region"))
@@ -1172,6 +1249,536 @@ def split_logical_lines(text: str) -> list[str]:
     return parts
 
 
+@dataclass
+class Region:
+    kind: str
+    tail: str
+    start: int
+    end: int
+    children: list[Region]
+
+
+@dataclass(frozen=True)
+class LayoutIssue:
+    line: int
+    code: str
+    message: str
+
+
+@dataclass
+class Item:
+    region: Region
+    section: str
+    label: str
+    declaration: str = ""
+    name_key: str | None = None
+    # None when the declaration's parameters cannot be read.
+    overload_key: tuple | None = None
+
+
+def order_key(name: str) -> str:
+    """Case-insensitive, with an underscore after every letter."""
+    return name.upper()
+
+
+def build_regions(bodies: Sequence[str]) -> Region | None:
+    """The tree of closed `#tag` regions, or None when tags do not balance."""
+    closing_kinds = closing_end_kinds(bodies)
+    root = Region("", "", -1, len(bodies), [])
+    stack = [root]
+    for index, body in enumerate(bodies):
+        match = TAG_RE.match(body)
+        if not match:
+            continue
+        end_match = END_TAG_RE.match(match.group("body"))
+        if end_match:
+            if (
+                len(stack) == 1
+                or stack[-1].kind.casefold() != end_match.group("kind").casefold()
+            ):
+                return None
+            stack.pop().end = index
+            continue
+        kind_match = TAG_KIND_RE.match(match.group("body"))
+        if not kind_match:
+            return None
+        kind = kind_match.group("kind")
+        if is_standalone_tag(kind, closing_kinds):
+            continue
+        region = Region(kind, kind_match.group("tail"), index, -1, [])
+        stack[-1].children.append(region)
+        stack.append(region)
+    return root if len(stack) == 1 else None
+
+
+def strip_attributes(text: str) -> str | None:
+    """Drop a leading `Attributes( ... )` clause from a declaration."""
+    match = ATTRIBUTES_RE.match(text)
+    if not match:
+        return text.strip()
+    depth = 0
+    quoted = False
+    for index in range(match.end() - 1, len(text)):
+        char = text[index]
+        if char == '"':
+            quoted = not quoted
+        elif quoted:
+            continue
+        elif char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth == 0:
+                return text[index + 1 :].strip()
+    return None
+
+
+def split_parameters(text: str) -> tuple[list[str], str] | None:
+    """The parameters of the first parenthesized list, and what follows it.
+
+    Commas inside parentheses or string literals do not separate parameters.
+    """
+    depth = 0
+    quoted = False
+    parts: list[str] = []
+    current: list[str] = []
+    for index, char in enumerate(text):
+        if char == '"':
+            quoted = not quoted
+        if depth == 0:
+            if char == "(" and not quoted:
+                depth = 1
+            continue
+        if not quoted and char == "(":
+            depth += 1
+        elif not quoted and char == ")":
+            depth -= 1
+            if depth == 0:
+                last = "".join(current).strip()
+                if last or parts:
+                    parts.append(last)
+                return parts, text[index + 1 :]
+        elif not quoted and char == "," and depth == 1:
+            parts.append("".join(current).strip())
+            current = []
+            continue
+        current.append(char)
+    return None
+
+
+def split_default(parameter: str) -> tuple[str, str | None]:
+    """A parameter's declaration and its default, cut at the first `=`
+    outside a string literal.
+    """
+    quoted = False
+    for index, char in enumerate(parameter):
+        if char == '"':
+            quoted = not quoted
+        elif char == "=" and not quoted:
+            return parameter[:index].strip(), parameter[index + 1 :].strip()
+    return parameter.strip(), None
+
+
+def overload_key(word: str, rest: str) -> tuple[str, str] | None:
+    """What places an overload among the others of its name.
+
+    The parameter list compares as one string: each parameter's type, `()`
+    for an array and ` = ` with its default, joined by `, ` and closed by
+    `)`. Names are left out, and so is every modifier except a passing
+    modifier or `Assigns` that is the first word of the list. The return
+    type breaks a tie, also as text: a Sub has none and so comes first.
+    """
+    split = split_parameters(rest)
+    if split is None:
+        return None
+    parameters, after = split
+    pieces: list[str] = []
+    for position, parameter in enumerate(parameters):
+        declaration, default = split_default(parameter)
+        match = PARAMETER_RE.match(declaration)
+        if not match:
+            return None
+        modifiers = [value.casefold() for value in match.group("modifiers").split()]
+        type_name = re.sub(r"\s+", "", match.group("type"))
+        is_array = bool(match.group("array"))
+        if type_name.endswith(")") and "(" in type_name:
+            type_name = type_name[: type_name.index("(")]
+            is_array = True
+        piece = type_name + ("()" if is_array else "")
+        if default is not None:
+            piece += " = " + default
+        if position == 0 and modifiers and modifiers[0] in LEADING_MODIFIERS:
+            piece = modifiers[0] + " " + piece
+        pieces.append(piece)
+    parameter_key = order_key(", ".join(pieces) + ")")
+    if word.casefold() != "function":
+        return (parameter_key, "")
+    match = RETURN_TYPE_RE.match(after)
+    if not match:
+        return None
+    type_name = re.sub(r"\s+", "", match.group("type"))
+    return (parameter_key, order_key(type_name + ("()" if match.group("array") else "")))
+
+
+def declaration_line(region: Region, bodies: Sequence[str]) -> str | None:
+    """An item's first direct line that is neither blank nor a tag."""
+    index = region.start + 1
+    children = {child.start: child.end for child in region.children}
+    while index < region.end:
+        if index in children:
+            index = children[index] + 1
+            continue
+        if bodies[index].strip() and not TAG_RE.match(bodies[index]):
+            return bodies[index]
+        index += 1
+    return None
+
+
+def read_item(region: Region, bodies: Sequence[str]) -> Item:
+    section = ITEM_SECTIONS[region.kind]
+    item = Item(region, section, region.kind)
+    if region.kind in METADATA_NAMED_TAGS:
+        match = METADATA_NAME_RE.search(region.tail)
+        if match and match.group("name"):
+            item.name_key = order_key(match.group("name"))
+            item.label = f"{region.kind} {match.group('name')}"
+        return item
+    if section in UNSORTED_SECTIONS:
+        return item
+    line = declaration_line(region, bodies)
+    text = strip_attributes(line) if line is not None else None
+    if not text:
+        return item
+    if section == "property":
+        match = PROPERTY_DECLARATION_RE.match(text)
+        if match:
+            item.name_key = order_key(match.group("name"))
+            item.label = f"{region.kind} {match.group('name')}"
+        return item
+    match = PROCEDURE_RE.match(text)
+    if match:
+        item.name_key = order_key(match.group("name"))
+        item.label = f"{region.kind} {match.group('name')}"
+        item.declaration = text
+        item.overload_key = overload_key(match.group("word"), match.group("rest"))
+    return item
+
+
+def sort_section(items: list[Item]) -> list[Item]:
+    """Name order, then overload order where it is established. Stable."""
+    section = items[0].section
+    if section in UNSORTED_SECTIONS or any(item.name_key is None for item in items):
+        return list(items)
+    ordered = sorted(items, key=lambda item: item.name_key)
+    result: list[Item] = []
+    start = 0
+    while start < len(ordered):
+        stop = start + 1
+        while stop < len(ordered) and ordered[stop].name_key == ordered[start].name_key:
+            stop += 1
+        group = ordered[start:stop]
+        if len(group) > 1 and all(item.overload_key is not None for item in group):
+            group.sort(key=lambda item: item.overload_key)
+        result.extend(group)
+        start = stop
+    return result
+
+
+def blank_lines_between(before: Item, after: Item) -> int:
+    """One inside a section and two between sections. Using after an
+    enumeration is the exception and takes one.
+    """
+    if before.section == after.section:
+        return 1
+    return 1 if (before.section, after.section) == ("enum", "using") else 2
+
+
+def out_of_order(found: Sequence, wanted: Sequence) -> list[tuple[int, int]]:
+    """Positions in `found` that stand after something they should precede,
+    each with its position in `wanted`.
+    """
+    rank = {id(entry): position for position, entry in enumerate(wanted)}
+    result: list[tuple[int, int]] = []
+    highest = -1
+    for position, entry in enumerate(found):
+        if rank[id(entry)] < highest:
+            result.append((position, rank[id(entry)]))
+        else:
+            highest = rank[id(entry)]
+    return result
+
+
+def placement(label: str, after: str | None) -> str:
+    where = f"after {after}" if after else "first in its section"
+    return f"{label} is out of order; it belongs {where}"
+
+
+def item_labels(
+    item: Item, neighbor: Item | None, section: Sequence[Item]
+) -> tuple[str, str | None]:
+    """Name the item and the one it follows, by declaration for overloads."""
+
+    def label(entry: Item) -> str:
+        overloaded = sum(other.name_key == entry.name_key for other in section) > 1
+        if overloaded and entry.declaration:
+            return f"{entry.region.kind} `{entry.declaration}`"
+        return entry.label
+
+    return label(item), label(neighbor) if neighbor else None
+
+
+def layout_code_region(
+    region: Region,
+    lines: Sequence[str],
+    bodies: Sequence[str],
+) -> Iterator[tuple[int, int, list[str], list[LayoutIssue]]]:
+    """Yield a replacement for each run of item regions separated only by
+    blank lines. Anything else between two items ends the run untouched.
+    """
+    runs: list[list[Item]] = []
+    current: list[Item] = []
+    for child in region.children:
+        known = child.kind in ITEM_SECTIONS
+        if current and (
+            not known
+            or any(bodies[i].strip() for i in range(current[-1].region.end + 1, child.start))
+        ):
+            runs.append(current)
+            current = []
+        if known:
+            current.append(read_item(child, bodies))
+    if current:
+        runs.append(current)
+
+    for run in runs:
+        issues: list[LayoutIssue] = []
+        # A section stands where its largest group of adjacent items stands.
+        # Items of that section found anywhere else are apart, and join it.
+        groups: list[list[Item]] = []
+        for item in run:
+            if groups and groups[-1][0].section == item.section:
+                groups[-1].append(item)
+            else:
+                groups.append([item])
+        anchors: dict[str, list[Item]] = {}
+        for group in groups:
+            section = group[0].section
+            if len(group) > len(anchors.get(section, [])):
+                anchors[section] = group
+        apart = {
+            id(item)
+            for group in groups
+            if group is not anchors[group[0].section]
+            for item in group
+        }
+        found_sections = [
+            group for group in groups if group is anchors[group[0].section]
+        ]
+        wanted_sections = sorted(
+            found_sections, key=lambda group: SECTION_ORDER.index(group[0].section)
+        )
+        for position, rank in out_of_order(found_sections, wanted_sections):
+            section = found_sections[position][0].section
+            where = (
+                f"after the {wanted_sections[rank - 1][0].section} section"
+                if rank
+                else "first in its code region"
+            )
+            issues.append(
+                LayoutIssue(
+                    found_sections[position][0].region.start + 1,
+                    "XJT105",
+                    f"the {section} section is out of order; it belongs {where}",
+                )
+            )
+        wanted: list[Item] = []
+        for group in wanted_sections:
+            members = [item for item in run if item.section == group[0].section]
+            ordered = sort_section(members)
+            wanted.extend(ordered)
+            together = [item for item in members if id(item) not in apart]
+            kept = [item for item in ordered if id(item) not in apart]
+            for position, rank in out_of_order(together, kept):
+                item = together[position]
+                issues.append(
+                    LayoutIssue(
+                        item.region.start + 1,
+                        "XJT103",
+                        placement(
+                            *item_labels(item, kept[rank - 1] if rank else None, members)
+                        ),
+                    )
+                )
+            for rank, item in enumerate(ordered):
+                if id(item) not in apart:
+                    continue
+                label, after = item_labels(
+                    item, ordered[rank - 1] if rank else None, members
+                )
+                where = f"after {after}" if after else "first in that section"
+                issues.append(
+                    LayoutIssue(
+                        item.region.start + 1,
+                        "XJT104",
+                        f"{label} stands apart from the other {item.section} "
+                        f"items; it belongs {where}",
+                    )
+                )
+        for before, after in zip(run, run[1:]):
+            found = after.region.start - before.region.end - 1
+            same = before.section == after.section
+            expected = blank_lines_between(before, after)
+            if found != expected and id(after) not in apart and id(before) not in apart:
+                issues.append(
+                    LayoutIssue(
+                        after.region.start + 1,
+                        "XJF101",
+                        f"expected {expected} blank line{'' if expected == 1 else 's'} before "
+                        f"{after.label} ("
+                        + ("same section" if same else "new section")
+                        + f"), found {found}",
+                    )
+                )
+        output: list[str] = []
+        for position, item in enumerate(wanted):
+            if position:
+                ending = split_line_ending(output[-1])[1] or "\n"
+                output.extend([ending] * blank_lines_between(wanted[position - 1], item))
+            output.extend(lines[item.region.start : item.region.end + 1])
+        stop = run[-1].region.end + 1
+        # The region closes on two blank lines, or on none after ViewBehavior.
+        closing = stop
+        while closing < region.end and not bodies[closing].strip():
+            closing += 1
+        if closing == region.end or (
+            bodies[closing].startswith("End ") and closing + 1 == region.end
+        ):
+            expected = 0 if wanted[-1].section == "view behavior" else 2
+            if closing - stop != expected and id(run[-1]) not in apart:
+                issues.append(
+                    LayoutIssue(
+                        closing + 1,
+                        "XJF101",
+                        f"expected {expected} blank lines after {run[-1].label} "
+                        f"(end of the code region), found {closing - stop}",
+                    )
+                )
+            output.extend([split_line_ending(output[-1])[1] or "\n"] * expected)
+            stop = closing
+        yield run[0].region.start, stop, output, issues
+
+
+@dataclass
+class OpenBlock:
+    band: bool
+    properties: list[int]
+    readable: bool = True
+    has_child: bool = False
+
+
+def layout_block(
+    block: OpenBlock,
+    lines: Sequence[str],
+    bodies: Sequence[str],
+) -> tuple[int, int, list[str], list[LayoutIssue]] | None:
+    indexes = block.properties
+    if not block.readable or len(indexes) < 2:
+        return None
+    keys = [PROPERTY_LINE_RE.match(bodies[index]).group("key") for index in indexes]
+    pinned = 0
+    if block.band and "Type" in keys:
+        # A report band states Type first, outside the name order.
+        if keys[0] != "Type" or keys.count("Type") > 1:
+            return None
+        pinned = 1
+    # Positions are wrapped in lists so equal keys stay distinct entries.
+    found = [[position] for position in range(pinned, len(indexes))]
+    wanted = sorted(found, key=lambda entry: order_key(keys[entry[0]]))
+    issues = [
+        LayoutIssue(
+            indexes[found[position][0]] + 1,
+            "XJB101",
+            placement(
+                f"property {keys[found[position][0]]}",
+                keys[wanted[rank - 1][0]] if rank else None,
+            ).replace("its section", "its block"),
+        )
+        for position, rank in out_of_order(found, wanted)
+    ]
+    order = list(range(pinned)) + [entry[0] for entry in wanted]
+    output = [lines[indexes[position]] for position in order]
+    return indexes[0], indexes[-1] + 1, output, issues
+
+
+def layout_designer_blocks(
+    region: Region,
+    lines: Sequence[str],
+    bodies: Sequence[str],
+) -> Iterator[tuple[int, int, list[str], list[LayoutIssue]]]:
+    """Yield a replacement for the property lines of each Begin block."""
+    blocks: list[OpenBlock] = []
+    for index in range(region.start + 1, region.end):
+        body = bodies[index]
+        stripped = body.strip()
+        is_property = bool(PROPERTY_LINE_RE.match(body))
+        if not is_property and BEGIN_RE.match(body):
+            if blocks:
+                blocks[-1].has_child = True
+            blocks.append(OpenBlock(bool(BAND_BEGIN_RE.match(body)), []))
+        elif not blocks:
+            continue
+        elif stripped == "End" or stripped == "End ScreenContent":
+            result = layout_block(blocks.pop(), lines, bodies)
+            if result:
+                yield result
+        elif is_property and not blocks[-1].has_child:
+            blocks[-1].properties.append(index)
+        else:
+            # A line this model does not know, or a property after a nested
+            # block: leave the whole block as found.
+            blocks[-1].readable = False
+
+
+def plan_layout(text: str) -> tuple[str, list[LayoutIssue]]:
+    """The text with items and designer properties in the format's order,
+    and what was out of place. Unbalanced tags leave the text untouched.
+    """
+    lines = split_lines_keepends(text)
+    bodies = [split_line_ending(line)[0] for line in lines]
+    root = build_regions(bodies)
+    if root is None:
+        return text, []
+    edits: list[tuple[int, int, list[str]]] = []
+    issues: list[LayoutIssue] = []
+
+    def visit(region: Region) -> None:
+        if region.kind in CODE_REGION_TAGS:
+            found = layout_code_region(region, lines, bodies)
+        elif region.kind in SORTED_BLOCK_TAGS and region.start >= 0:
+            found = layout_designer_blocks(region, lines, bodies)
+        else:
+            found = iter(())
+        for start, stop, output, problems in found:
+            issues.extend(problems)
+            if output != lines[start:stop]:
+                edits.append((start, stop, output))
+        for child in region.children:
+            if child.kind not in ITEM_SECTIONS:
+                visit(child)
+
+    visit(root)
+    for start, stop, output in sorted(edits, reverse=True):
+        lines[start:stop] = output
+    return "".join(lines), issues
+
+
+def validate_layout(path: Path, text: str) -> list[Diagnostic]:
+    return [
+        diagnostic(path, issue.code, issue.message, line=issue.line, severity="warning")
+        for issue in plan_layout(text)[1]
+    ]
+
+
 def source_minimum_indent(tag_stack: Sequence[str]) -> int | None:
     if tag_stack and tag_stack[-1] in SOURCE_BODY_TAGS:
         return len(tag_stack)
@@ -1287,6 +1894,7 @@ def format_document(path: Path, document: TextDocument, options: FormatOptions) 
         text = format_manifest(text)
     elif extension in TAGGED_EXTENSIONS:
         text = format_tagged_text(text, source_indent=options.source_indent)
+        text = plan_layout(text)[0]
     text = apply_line_policy(
         text,
         replace(
@@ -1526,8 +2134,8 @@ def build_parser() -> LintParser:
         "format",
         help=LINT_COMMAND_BLURBS["format"],
         description=(
-            "Conservatively repair serialization indentation and whitespace in "
-            "text-based Xojo Project files."
+            "Conservatively repair serialization indentation, whitespace, and "
+            "item order in text-based Xojo Project files."
         ),
         add_help=False,
     )

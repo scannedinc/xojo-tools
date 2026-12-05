@@ -11,9 +11,11 @@ Tags are exactly four bytes and are space-padded when the name is shorter, so `I
 The **XML element** column gives the element name used for that tag in Xojo XML Project.
 
 - A dash means no XML element corresponds to the tag. Some of these are structural (`Blok`, `Grup`, `Padn`) and belong to the container rather than the project model; others carry IDE editor state that the XML format does not represent.
-- *Not emitted* marks tags that a modern IDE discards when it upgrades an older project. They appear in files written by REALbasic and early Real Studio and have no modern equivalent. Chief among these are the Carbon-era build settings — `ACnm`, `ACsv`, `BCar`, `BSiz`, `BMSz`, `BSzS` and `BMSS` — which described a build target that no longer exists.
+- *Not emitted*, after a dash, marks tags that current writers never produce and that a current IDE drops when it opens and saves an older project. They include nine project-block records that are observed in files written by releases through 2014r1.1 and in none written by 2015r1 or later: the Project Manager settings `ACnm` (user name), `AChp` (hashed password) and `ACsv` (server address); the retired Mac build settings `BCar` (Carbon application name), `BSiz` and `BMSz` (memory allocation and minimum memory allocation for Mac builds, in bytes) and `BSzS` and `BMSS` (the same two sizes in kilobytes, as strings); and `Wbsr` (WebUseIntegratedBrowser). Their positions and values are described in [xojo-binary-project.md](xojo-binary-project.md#retired-records). The tags that occur only in the legacy window state described below, and the inline breakpoint record `srbp`, are not emitted either.
 
-Several tags name IDE window state rather than project content: `WnSt` holds a group whose children include `OTab` (open tab), `LsLc` (last location), `eSpt` and `LSpt` (editor split positions), `AltE` (alternate editor), and `lstH` / `lstV` (last scroll position). These live in a `pUIs` block and describe how the project was last displayed, not what it contains.
+Several tags name IDE window state rather than project content. In files written by releases through 2012r2.1, a `pUIs` block holds a `WnSt` group. Its observed layout is one or more `OTab` (open tab) groups, then `LsLc` (last location) and `rEdt`, with each `OTab` either empty or holding integers only: `Cont` and, depending on the editor, `eSpt`, `LSpt` and `RSpt` (splitter positions), `AltE` (alternate editor), `EEst`, `ciID`, `plSC`, `plCD`, `ScrX`, `ScrY`, `lstH`, `lstV`, and trailing `Ctrl` integers. These tags describe how the project was last displayed, not what it contains; their grammar is in [xojo-uistate.md](xojo-uistate.md#legacy-window-state). A current IDE that opens such a project is observed to discard `WnSt` and every tag inside it and to write an `SwSt` group instead.
+
+A current IDE is likewise observed to discard `srbp`, the legacy inline source-line breakpoint, without creating a breakpoint group, and to drop `CPif`, which is observed only in binaries written by 2013r1 and earlier releases. The text-format counterpart of `CPif`, the `InheritedFrom` field of a `ViewProperty` entry, is described in [xojo-code-generations.md](xojo-code-generations.md#inspector-behavior-viewbehavior).
 
 ## Caveats
 
@@ -25,24 +27,25 @@ Where a tag appears here but has no XML element, the absence should not be read 
 
 The set of tags is open. Newer writers emit records that older ones do not, and a reader that treats an unrecognized tag as a fatal error will reject files that are otherwise well formed.
 
-Four records are named but carry no independently established payload semantics: `Meta` (`MetaData`), an empty byte string inside a database-connection block, and `tbs ` (`ToolbarStyle`), `tims` (`ToolItemAllowMulticolorSymbol`) and `tis ` (`ToolItemSymbol`) inside a desktop toolbar block, the first two integers and the third an empty byte string. Their names come from the XML elements they correspond to; their payloads occur only at empty or zero values, so nothing further about them can be inferred from the payload alone. Note that two of these tags are four characters wide only because of a trailing space, which is significant.
+Four records are named but carry no independently established payload semantics: `Meta` (`MetaData`), an empty byte string inside a database-connection block, and `tbs ` (`ToolbarStyle`), `tims` (`ToolItemAllowMulticolorSymbol`) and `tis ` (`ToolItemSymbol`) inside a `pTbr` or `pDTb` toolbar block, the first two integers and the third an empty byte string. Their names come from the XML elements they correspond to; their payloads occur only at empty or zero values, so nothing further about them can be inferred from the payload alone. Note that two of these tags are four characters wide only because of a trailing space, which is significant.
 
 | Tag | Name | XML element |
 |---|---|---|
-| `ACnm` | ProjMgrUser | — |
-| `ACsv` | ProjMgrServer | — |
+| `AChp` | AChp | — *Not emitted* |
+| `ACnm` | ProjMgrUser | — *Not emitted* |
+| `ACsv` | ProjMgrServer | — *Not emitted* |
 | `Alas` | AliasName | `AliasName` |
-| `AltE` | AlternateEditorID | — |
+| `AltE` | AlternateEditorID | — *Not emitted* |
 | `BCMO` | BuildCarbonMachOName | `BuildCarbonMachOName` |
 | `BCXF` | BuildCarbonExecutableFormat | `BuildCarbonExecutableFormat` |
-| `BCar` | BuildCarbonName | — |
+| `BCar` | BuildCarbonName | — *Not emitted* |
 | `BL86` | BuildLinuxX86Name | `BuildLinuxX86Name` |
 | `BMDI` | BuildWinMDI | `BuildWinMDI` |
-| `BMSS` | BuildMinSizeAsString | — |
-| `BMSz` | BuildMinSize | — |
+| `BMSS` | BuildMinSizeAsString | — *Not emitted* |
+| `BMSz` | BuildMinSize | — *Not emitted* |
 | `BMac` | BuildMacName | — |
-| `BSiz` | BuildSize | — |
-| `BSzS` | BuildSizeAsString | — |
+| `BSiz` | BuildSize | — *Not emitted* |
+| `BSzS` | BuildSizeAsString | — *Not emitted* |
 | `BWin` | BuildWinName | `BuildWinName` |
 | `BbDd` | BindDestBindData | — |
 | `BbSd` | BindSourceBindData | — |
@@ -69,17 +72,19 @@ Four records are named but carry no independently established payload semantics:
 | `DEnc` | DefaultEncoding | `DefaultEncoding` |
 | `DLan` | DefaultLanguage | `DefaultLanguage` |
 | `DVew` | DefaultViewID | `DefaultViewID` |
+| `EEst` | EmptyEventState | — *Not emitted* |
 | `Enco` | TextEncoding | `TextEncoding` |
 | `Enum` | Enumeration | `Enumeration` |
 | `FDef` | FormDefn | — |
 | `HIns` | HookInstance | `HookInstance` |
 | `Hook` | Hook | `Hook` |
+| `IDEv` | IDEVersion | `IDEVersion` |
 | `IVer` | InfoVersion | `InfoVersion` |
 | `Icon` | Icon | `Icon` |
 | `Intr` | Interfaces | `Interfaces` |
-| `LSpt` | EditSplit | — |
+| `LSpt` | LeftSplitter | — *Not emitted* |
 | `LVer` | LongVersion | `LongVersion` |
-| `LsLc` | LastLocation | — |
+| `LsLc` | LastLocation | — *Not emitted* |
 | `MDIc` | WinMDICaption | `WinMDICaption` |
 | `MItm` | MenuItem | `MenuItem` |
 | `MacC` | MacCreator | `MacCreator` |
@@ -95,17 +100,20 @@ Four records are named but carry no independently established payload semantics:
 | `Name` | ObjName | `ObjName` |
 | `NnRl` | NonRelease | `NonRelease` |
 | `Note` | Note | `Note` |
-| `OTab` | OpenTab | — |
+| `OTab` | OpenTab | — *Not emitted* |
 | `PDef` | PropertyVal | — |
 | `PSIV` | ProjectSavedInVers | `ProjectSavedInVers` |
 | `PVal` | PropertyValue | `PropertyValue` |
 | `PrGp` | PropertyGroup | `PropertyGroup` |
 | `Proj` | Project | `Project` |
 | `Prop` | Property | `Property` |
+| `RSpt` | RightSplitter | — *Not emitted* |
 | `RbBF` | RBProject | — |
 | `Regn` | Region | `Region` |
 | `Rels` | Release | `Release` |
 | `SVer` | ShortVersion | `ShortVersion` |
+| `ScrX` | ScrollX | — *Not emitted* |
+| `ScrY` | ScrollY | — *Not emitted* |
 | `Size` | ObjSize | — |
 | `Strx` | Structure | `Structure` |
 | `Supr` | Superclass | `Superclass` |
@@ -116,10 +124,11 @@ Four records are named but carry no independently established payload semantics:
 | `Vsbl` | Visible | `Visible` |
 | `VwBh` | ViewBehavior | `ViewBehavior` |
 | `VwPr` | ViewProperty | `ViewProperty` |
-| `WcmN` | WcmN | `BuildWinCompanyName` |
-| `WiNm` | WiNm | `BuildWinInternalName` |
-| `WnSt` | WindowState | — |
-| `WpNm` | WpNm | `BuildWinProductName` |
+| `Wbsr` | WebUseIntegratedBrowser | — *Not emitted* |
+| `WcmN` | BuildWinCompanyName | `BuildWinCompanyName` |
+| `WiNm` | BuildWinInternalName | `BuildWinInternalName` |
+| `WnSt` | WindowState | — *Not emitted* |
+| `WpNm` | BuildWinProductName | `BuildWinProductName` |
 | `aivi` | AutoIncVersion | `AutoIncVersion` |
 | `alis` | FileAlias | `FileAlias` |
 | `bApO` | IsApplicationObject | `IsApplicationObject` |
@@ -129,20 +138,20 @@ Four records are named but carry no independently established payload semantics:
 | `bPGp` | BrowserPositionGroup | — |
 | `bhlp` | ItemHelp | `ItemHelp` |
 | `ccls` | ControlClass | `ControlClass` |
-| `ciID` | ciID | — |
+| `ciID` | CodeItemID | — *Not emitted* |
 | `data` | ItemData | `ItemData` |
 | `decl` | ItemDeclaration | `ItemDeclaration` |
 | `defn` | ItemDef | `ItemDef` |
 | `desc` | ItemDescription | — |
 | `dhlp` | ItemDisabledHelp | — |
-| `eSpt` | EditSplit | — |
+| `eSpt` | EditSplit | — *Not emitted* |
 | `elem` | Element | `Element` |
 | `fTyp` | FileType | `FileType` |
 | `flag` | ItemFlags | `ItemFlags` |
 | `indx` | ItemIndex | `ItemIndex` |
 | `lang` | ItemLanguage | `ItemLanguage` |
-| `lstH` | LastPositionH | — |
-| `lstV` | LastPositionV | — |
+| `lstH` | LastPositionH | — *Not emitted* |
+| `lstV` | LastPositionV | — *Not emitted* |
 | `maEn` | MenuAutoEnable | `MenuAutoEnable` |
 | `mask` | Mask | — |
 | `modd` | LatestChange | — |
@@ -167,6 +176,8 @@ Four records are named but carry no independently established payload semantics:
 | `pVew` | Window | `Window` |
 | `parm` | ItemParams | `ItemParams` |
 | `path` | FullPath | `FullPath` |
+| `plCD` | ProjectListColumnSortDirection | — *Not emitted* |
+| `plSC` | ProjectListSortColumn | — *Not emitted* |
 | `pltf` | ItemPlatform | `ItemPlatform` |
 | `ppth` | PartialPath | `PartialPath` |
 | `prTp` | ProjectType | `ProjectType` |
@@ -177,11 +188,12 @@ Four records are named but carry no independently established payload semantics:
 | `shrd` | IsShared | `IsShared` |
 | `sorc` | ItemSource | `ItemSource` |
 | `spmu` | ItemSpecialMenu | `ItemSpecialMenu` |
-| `srbp` | SourceLineBreakpoint | — |
+| `srbp` | SourceLineBreakpoint | — *Not emitted* |
 | `srcl` | SourceLine | `SourceLine` |
 | `stsc` | StartSelCol | — |
 | `stsr` | StartSelRow | — |
 | `styl` | ItemStyle | `ItemStyle` |
+| `symb` | ItemSymbol | `ItemSymbol` |
 | `tbs ` | ToolbarStyle | `ToolbarStyle` |
 | `text` | ItemText | `ItemText` |
 | `tims` | ToolItemAllowMulticolorSymbol | `ToolItemAllowMulticolorSymbol` |

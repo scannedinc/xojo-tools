@@ -30,6 +30,7 @@ Common fields are:
 - `Text`, `Visible`, `Index`, and `SpecialMenu`;
 - `AutoEnabled` and the legacy spelling `AutoEnable`, emitted together in the current generation and singly in the legacy one — see below;
 - `ShortcutKey` and legacy `Shortcut`, also sometimes emitted together;
+- `Symbol`, in files written by Xojo 2026r3 or later — see below;
 - `MenuModifier`, with occasional `AltMenuModifier`;
 - `MacOptionKey` and `PCAltKey` when the shortcut distinguishes the Mac Option key from the Windows Alt key;
 - `SubMenu` in a small number of legacy records.
@@ -52,6 +53,24 @@ A menu item is written in one of two forms, and the property set and the field o
 The legacy order is an exception to the property ordering other designer families follow, so a writer must not sort a legacy menu item's fields by name. Neither the item's class name nor its `AutoEnable` value identifies the generation on its own: `MenuItem` rather than `DesktopMenuItem` still occurs with the current layout. The pair of properties and the field order decide it together. Because RbBF stores one `maEn` record for both spellings, the generation is not recoverable from a binary project alone.
 
 A transitional variant of the current form additionally states `Value` between `SpecialMenu` and `Index`, spelled identically to the item's `Text` — the older name of the caption beside the newer one, the way `AutoEnabled` stands beside `AutoEnable`. A file that uses it does so on every item. XML and RbBF store a single caption, so the variant, like the generations above, is not recoverable from the other forms.
+
+### `Symbol`
+
+A menu item written by Xojo 2026r3 or later states a `Symbol` string directly after `Text`:
+
+```text
+Begin DesktopMenuItem FileMenu
+   SpecialMenu = 0
+   Index = -2147483648
+   Text = "&File"
+   Symbol = ""
+   AutoEnabled = True
+   AutoEnable = True
+   Visible = True
+End
+```
+
+Every item in such a file states it, including top-level menus and separators, and it is written when empty. A file written by an earlier version states no `Symbol` on any item. `Symbol` maps to XML `ItemSymbol`, placed after `ItemIndex` and before `ItemShortcut`, and to the RbBF string record `symb` at the same position, after `indx` and before `scut`. The value is the name of the symbol shown beside the item, stored as a plain string and identically in all three forms: an item given the `mic` symbol states `Symbol = "mic"`, `<ItemSymbol>mic</ItemSymbol>`, and a `symb` record holding the three bytes `mic`. An item with no symbol states the empty string. When Xojo 2026r3 or later saves a menu written by an earlier version, it adds the field at the empty value to every item, in all three forms. A reader that predates the field must accept and preserve it; a writer targeting an earlier IDE version omits it.
 
 ## Text, localization, and separators
 
