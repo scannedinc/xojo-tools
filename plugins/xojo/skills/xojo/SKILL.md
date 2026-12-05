@@ -2,20 +2,20 @@
 name: xojo
 description: >-
   Look up the Xojo language and framework in a local copy of the official
-  documentation. Use whenever writing, reviewing, explaining, or debugging
-  Xojo code, and before using any Xojo class, property, method, event, or
+  documentation. Use whenever writing, reviewing, explaining or debugging
+  Xojo code, and before using any Xojo class, property, method, event or
   constant, to confirm it exists, get its exact signature, and check whether
   it is deprecated. Also for what a Xojo API does, what replaced a removed
-  one, which controls exist for Desktop, Web, Mobile, or Console, and how a
-  Xojo feature works. This is the skill for API 1.0 (which Xojo's own
-  documentation calls "pre-API 2.0") versus API 2.0: how they differ, which
-  release deprecated a symbol, and what replaced it; the xojo-migrate skill
-  only converts a project, and the user runs it themselves. Also use when
-  reading or editing Xojo project files (.xojo_project, .xojo_code,
-  .xojo_window), when starting a new project, and for Xojo code style:
-  naming case, Var vs Dim, pragmas. Most Xojo examples online use the
-  removed API 1.0, so never answer Xojo questions from memory: look them up
-  here.
+  one, which controls exist for Desktop, Web, Mobile or Console, and how a
+  feature works. This is the skill for API 1.0 (which Xojo's own
+  documentation calls "pre-API 2.0") versus API 2.0: how they differ,
+  whether a symbol is deprecated, in which release, and what replaced it;
+  the xojo-migrate skill only converts a project, and the user runs it
+  themselves. Also use when reading or editing Xojo project files
+  (.xojo_project, .xojo_code, .xojo_window), when starting a new project,
+  and for Xojo code style: naming case, Var vs Dim, pragmas. Most Xojo
+  examples online use the removed API 1.0, so never answer Xojo questions
+  from memory: look them up here.
 disable-model-invocation: false
 ---
 
