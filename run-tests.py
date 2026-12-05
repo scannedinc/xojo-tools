@@ -8,14 +8,15 @@ pushing. It runs, in order:
   2. unittest discovery in plugins/xojo/skills/xojo-lint/scripts
   3. unittest discovery in plugins/xojo/skills/xojo-migrate/scripts
   4. the bespoke runner plugins/xojo/skills/xojo-ide/scripts/test_xojoctl.py
-  5. the pre-commit hook's content checks (sh .githooks/pre-commit)
+  5. unittest discovery in tests (checks that span every skill)
+  6. the pre-commit hook's content checks (sh .githooks/pre-commit)
 
 Exits nonzero if any suite fails. A suite that runs zero tests, or whose
 summary line cannot be found, also counts as a failure so a broken
 discovery can never pass silently. Skipped tests are surfaced but do not
 fail: in particular the xojo-migrate drift tests skip on a fresh clone,
 until the xojo skill's generated documentation indexes are built. The
-hook step (step 5) checks staged/index content, so with nothing staged it
+hook step (step 6) checks staged/index content, so with nothing staged it
 validates the last-committed state rather than unstaged edits.
 """
 
@@ -135,6 +136,7 @@ def main():
         ("xojo-ide test_xojoctl", run_bespoke(
             "xojo-ide test_xojoctl",
             "plugins/xojo/skills/xojo-ide/scripts/test_xojoctl.py")),
+        ("repository tests", run_unittest("repository tests", "tests")),
         ("pre-commit hook", run_hook("pre-commit hook")),
     ]
     print("== summary ==")
