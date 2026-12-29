@@ -40,7 +40,7 @@ Use the narrowest relevant file:
 4. Copy an existing item of the same platform and kind when possible. Xojo has accumulated legacy spellings and duplicate compatibility properties.
 5. Let the Xojo IDE open and save generated projects before considering a transformation validated.
 6. Ignore `.xojo_uistate` in source control. It is transient binary editor state, not project source.
-7. In a project with `AgenticMode=True`, the IDE reloads companion files as they change on disk. Write a new item's companion before its manifest row, and leave the manifest alone while a debug run is active. See [agentic-mode.md](agentic-mode.md).
+7. In a project with `AgenticMode=True`, the IDE reloads companion files as they change on disk, which discards unsaved changes in the IDE. Save in the IDE first, write a new item's companion before its manifest row, and leave the manifest alone while a debug run is active. See [agentic-mode.md](agentic-mode.md).
 
 ## Confidence terminology
 

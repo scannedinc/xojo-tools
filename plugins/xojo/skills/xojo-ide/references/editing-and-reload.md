@@ -11,10 +11,12 @@ Agentic Mode is in effect only when both of these are true:
 
 When it is in effect, rely on it: edit the files on disk with the project open, and the IDE reloads each changed file itself within a few seconds. Do not run `xojoctl reload --discard` and do not close the project first; neither is needed, and both discard every unsaved change the user has. The editing rules for the mode are in the `xojo` skill's `references/xojo-file-formats/agentic-mode.md`.
 
-The automatic reload can discard unsaved IDE changes too, without a prompt. Verified against Xojo 2026r3.1 on macOS:
+**Have the user save in the IDE before you edit any project file.** The automatic reload discards unsaved changes too. Verified against Xojo 2026r3.1 on macOS:
 
 - **A changed code file** replaces that item, including unsaved changes to it. Unsaved changes in other items stay.
-- **A changed manifest or Build Automation file** reloads the whole project and discards every unsaved change. Have the user save before you edit either one.
+- **A changed manifest or Build Automation file** discards every unsaved change in the project, and an item that was never saved disappears. A new modification time alone is enough. For the manifest, the IDE does not prompt and Undo does not restore the changes.
+
+Adding an item edits the manifest, so save before writing the new item's file. Do not save between a disk edit and its reload.
 
 In every other case, including any IDE before 2026r3, follow the rest of this page: the failure modes and the reload recipe below describe an IDE that is not in Agentic Mode.
 

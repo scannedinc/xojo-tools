@@ -89,10 +89,13 @@ Xojo 2026r3 writes none of these four files. They are known only as names in its
 
 ## Editing a project in Agentic Mode
 
-The IDE watches the project directory while the mode is on. When a companion file changes on disk, it reloads that item within a few seconds and reports the reload in its Messages pane. No explicit reload request is needed.
+The IDE watches the project directory while the mode is on. When a companion file changes on disk, it reloads that item within a few seconds and reports the reload in its Messages pane. No explicit reload request is needed. The reload replaces the item's state in the IDE with the file's, so unsaved changes to that item are lost. Unsaved changes to other items are kept.
+
+A change to the `.xojo_project` manifest makes the IDE reload the whole project, without a prompt, and report `Reloaded project.` in its Messages pane. Unsaved changes to every item are lost, Undo does not restore them, and an item that has never been saved disappears. A change to the build automation companion also discards unsaved changes to every item. For either file, a new modification time is enough, even when the content is the same.
 
 The following rules apply to a tool that edits such a project:
 
+- **Save in the IDE before editing.** Editing a companion file discards unsaved changes to its item, and editing the manifest or the build automation companion discards those of the whole project. Adding an item edits the manifest, so save before writing the new companion.
 - **Add an item in two steps.** Write the companion file first, then add its row to the manifest. The reverse order shows the IDE a row whose file does not exist.
 - **Do not modify `.xojo_project` while a debug run is active.** Stop the run first.
 - **Keep existing item IDs.** A reload resolves cross-references by ID, as any load does.
