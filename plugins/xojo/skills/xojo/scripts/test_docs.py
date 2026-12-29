@@ -258,6 +258,17 @@ class RunBuildPruneGateTests(unittest.TestCase):
                 self.assertEqual(self.build(), 0)
                 self.assertIn("Done.", self.out.getvalue())
 
+    def test_output_from_before_the_page_list_is_pruned_only_in_the_default_folder(self):
+        for default, survives in ((self.dest, False), (self.dir / "elsewhere", True)):
+            with self.subTest(survives=survives):
+                self.build_complete()
+                (self.dest / docs.BUILD_STATE_NAME).unlink()
+                old = self.dest / "api/old.md"
+                old.write_text("old\n", encoding="utf-8")
+                with mock.patch.object(docs, "DEFAULT_REFERENCES", default):
+                    self.assertEqual(self.build(), 0)
+                self.assertEqual(old.exists(), survives)
+
     def test_missing_output_is_rebuilt(self):
         self.build_complete()
         for name in ("classes.tsv", "members.tsv", "api/listbox.md"):

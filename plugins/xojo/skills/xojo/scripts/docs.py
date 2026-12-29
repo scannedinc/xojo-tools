@@ -929,6 +929,10 @@ def run_build(args: argparse.Namespace) -> int:
     inputs = build_inputs(source)
     state = read_build_state(dest)
     previous = set(state.get("files", ()))
+    # Older versions kept no list. The default folder holds only generated
+    # pages, so all of its Markdown counts as written by `build`.
+    if not state and dest.resolve() == DEFAULT_REFERENCES.resolve():
+        previous = {path.relative_to(dest).as_posix() for path in dest.rglob("*.md")}
     if (
         not args.force
         and state.get("inputs") == inputs
