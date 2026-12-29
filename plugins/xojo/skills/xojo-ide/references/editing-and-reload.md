@@ -9,6 +9,8 @@ Agentic Mode is in effect only when both of these are true:
 - The running IDE is Xojo 2026r3 or later. `xojoctl version` reports it.
 - The project's `.xojo_project` manifest has `AgenticMode=True`. An older IDE ignores the key.
 
+**The key records the mode as of the last save.** Turning the mode on or off takes effect in the IDE at once, but the manifest keeps the old value until the project is saved. After the user changes the mode, have them save before you read the key. Verified against Xojo 2026r3.1 on macOS, in both directions.
+
 When it is in effect, rely on it: edit the files on disk with the project open, and the IDE reloads each changed file itself within a few seconds. Do not run `xojoctl reload --discard` and do not close the project first; neither is needed, and both discard every unsaved change the user has. The editing rules for the mode are in the `xojo` skill's `references/xojo-file-formats/agentic-mode.md`.
 
 **Have the user save in the IDE before you edit any project file.** The automatic reload discards unsaved changes too. Verified against Xojo 2026r3.1 on macOS:
@@ -17,6 +19,12 @@ When it is in effect, rely on it: edit the files on disk with the project open, 
 - **A changed manifest or Build Automation file** discards every unsaved change in the project, and an item that was never saved disappears. A new modification time alone is enough. For the manifest, the IDE does not prompt and Undo does not restore the changes.
 
 Adding an item edits the manifest, so save before writing the new item's file. Do not save between a disk edit and its reload.
+
+Three more behaviors to expect, observed on 2026r3 (build 68087) on Windows:
+
+- **An edit can be missed.** In one of eleven tries, an edit followed at once by a save was never picked up, and nothing reported it. If the IDE still has the old code after several seconds, run `xojoctl reload --discard --file` on that file. For a code file, it discards only what the automatic reload would have.
+- **A reload that finds a problem reports it unasked.** The IDE sends a `loadError` under the last tag the client sent, so it can appear in the diagnostics of a command that did not reload anything. A clean reload sends nothing.
+- **A missing file raises a dialog.** When the manifest names a file that is not on disk, the IDE shows a Locate dialog, and no `xojoctl` command gets an answer until someone closes it. This is why a new item's file is written before its manifest row.
 
 In every other case, including any IDE before 2026r3, follow the rest of this page: the failure modes and the reload recipe below describe an IDE that is not in Agentic Mode.
 
