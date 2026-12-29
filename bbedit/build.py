@@ -202,6 +202,7 @@ def string_array(names):
 
 COMMENT_PATTERN = r"""
 (?xi:
+    ^[ \t]*\#tag[ \t]+Note\b(?s:.*?)^[ \t]*\#tag[ \t]+EndNote\b |   (?# note)
     '.*$            |   (?# apostrophe comment, also the IDE script '#include)
     //.*$           |   (?# slash comment)
     ^[ \t]*Rem\b.*$     (?# Rem comment, only as a whole statement)
@@ -295,13 +296,12 @@ FUNCTION_PATTERN = r"""
 )
 """.replace("@ATTRIBUTES@", ATTRIBUTES)
 
-# An unnamed note, as on a computed property, is skipped whole and not listed.
+# An unnamed note, as on a computed property, is skipped as a comment.
 SKIP_PATTERN = r"""
 (?xi:
     (?P>comment)    |
     (?P>string)     |
-    (?P>number)     |
-    ^[ \t]*\#tag[ \t]+Note[ \t]*$(?s:.*?)^[ \t]*\#tag[ \t]+EndNote\b
+    (?P>number)
 )
 """
 

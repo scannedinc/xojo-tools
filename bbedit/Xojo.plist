@@ -873,6 +873,7 @@
 		<string>A-Za-z0-9_#</string>
 		<key>Comment Pattern</key>
 		<string><![CDATA[(?xi:
+    ^[ \t]*\#tag[ \t]+Note\b(?s:.*?)^[ \t]*\#tag[ \t]+EndNote\b |   (?# note)
     '.*$            |   (?# apostrophe comment, also the IDE script '#include)
     //.*$           |   (?# slash comment)
     ^[ \t]*Rem\b.*$     (?# Rem comment, only as a whole statement)
@@ -956,8 +957,7 @@
 		<string><![CDATA[(?xi:
     (?P>comment)    |
     (?P>string)     |
-    (?P>number)     |
-    ^[ \t]*\#tag[ \t]+Note[ \t]*$(?s:.*?)^[ \t]*\#tag[ \t]+EndNote\b
+    (?P>number)
 )
 ]]></string>
 	</dict>

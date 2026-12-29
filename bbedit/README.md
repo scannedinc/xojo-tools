@@ -18,7 +18,7 @@ If a file does not color after the relaunch, check the language popup in the win
 - **Keywords** — the Xojo language keywords and the built-in data types, plus `Begin`, which pairs with `End` in designer blocks, and the joined spellings the IDE writes for segmented controls, such as `BeginSegmented`.
 - **Preprocessor** — the compiler directives `#If`, `#ElseIf`, `#Else`, `#EndIf` and `#Pragma`, and the `#tag` region markers of the project text format.
 - **Predefined names** — the global functions, the compiler constants such as `TargetMacOS`, and every class, module, interface and enumeration in the current documentation. A dotted name such as `System.DeviceData` colors as its first word.
-- **Comments** — `//` and `'` to the end of the line, and `Rem` when it starts a statement.
+- **Comments** — `//` and `'` to the end of the line, and `Rem` when it starts a statement. A note is prose, so all of it colors as a comment, from `#tag Note` to `#tag EndNote`.
 - **Strings** — double-quoted, with the doubled quote `""` as the only escape in source. The `\"` strings of `#tag` lines follow their own backslash escapes, and the base64 `SaveInfo` data of an image colors as a string. A string that is missing its closing quote ends at the end of the line.
 - **Numbers** — decimals with an optional exponent, with or without a leading zero, and the `&h`, `&b`, `&o`, `&c` and `&u` literals.
 
