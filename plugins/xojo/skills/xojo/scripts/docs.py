@@ -858,24 +858,27 @@ def read_build_state(dest: Path) -> dict:
         return {}
 
 
-def write_build_state(dest: Path, inputs: str, include_all: bool) -> None:
+def write_build_state(dest: Path, files: set[str], inputs: str = "", include_all: bool = False) -> None:
+    """Record the pages `build` owns, and what they were built from.
+
+    Empty `inputs` marks an unfinished build, which never counts as current.
+    """
     state = {
         "inputs": inputs,
         "include_all": include_all,
-        "built": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "written": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "files": sorted(files),
     }
+    dest.mkdir(parents=True, exist_ok=True)
     (dest / BUILD_STATE_NAME).write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
 
 
-def prune_stale(dest: Path, expected: set[Path], roots: set[str]) -> int:
-    """Delete generated pages the current build no longer produces.
+def prune_stale(dest: Path, previous: set[str], expected: set[str]) -> int:
+    """Delete pages an earlier build wrote and the current one did not.
 
-    Only *.md files under the top-level folders in `roots` (the folders the
-    documentation itself names, api/ and topics/ among them) are candidates.
-    Anything else in the output folder -- a .DS_Store, a page at the top
-    level, a folder of the user's own -- is never touched; the TSV indexes
-    are fully rewritten every build and need no pruning. Directories the
-    pruning empties are removed with their files.
+    Both sets hold paths relative to `dest`. Only files in `previous` are
+    candidates, so anything `build` did not write is never touched.
+    Directories the pruning empties are removed with their files.
 
     Membership is compared casefolded, because the comparison is asymmetric
     in cost: on a case-insensitive filesystem (macOS APFS) an upstream
@@ -885,23 +888,18 @@ def prune_stale(dest: Path, expected: set[Path], roots: set[str]) -> int:
     worst case is retaining a stale page that differs only in case, which is
     harmless.
     """
-    folded = {str(p).casefold() for p in expected}
+    folded = {name.casefold() for name in expected}
     pruned = 0
-    folders = [dest / name for name in sorted(roots) if (dest / name).is_dir()]
-    for path in (p for top in folders for p in top.rglob("*.md")):
-        # is_file(): a hostile docname like "api/foo.md/bar" creates a
-        # *directory* named foo.md, which rglob("*.md") yields too.
-        if path.is_file() and str(path).casefold() not in folded:
-            path.unlink()
-            pruned += 1
-    if pruned:
-        # Deepest first, so a directory whose only content was emptied
-        # subdirectories goes too.
-        for folder in sorted(
-            (p for top in folders for p in [top, *top.rglob("*")] if p.is_dir()), reverse=True
-        ):
-            if not any(folder.iterdir()):
-                folder.rmdir()
+    for name in sorted(previous):
+        path = dest / name
+        if name.casefold() in folded or not path.is_file():
+            continue
+        path.unlink()
+        pruned += 1
+        folder = path.parent
+        while folder != dest and not any(folder.iterdir()):
+            folder.rmdir()
+            folder = folder.parent
     return pruned
 
 
@@ -920,11 +918,12 @@ def run_build(args: argparse.Namespace) -> int:
 
     inputs = build_inputs(source)
     state = read_build_state(dest)
+    previous = set(state.get("files", ()))
     if (
         not args.force
         and state.get("inputs") == inputs
         and state.get("include_all") == bool(args.include_all)
-        and (dest / "classes.tsv").is_file()
+        and all((dest / name).is_file() for name in ("classes.tsv", "members.tsv", *previous))
     ):
         print("references/ is already current; nothing to do (use --force to rebuild).")
         return 0
@@ -1041,18 +1040,18 @@ def run_build(args: argparse.Namespace) -> int:
     class_rows: list[tuple[str, ...]] = []
     member_rows: list[tuple[str, ...]] = []
     written = 0
-    expected: set[Path] = set()
+    expected = {f"{docname}.md" for docname in pages}
+    expected |= {f"{docname}.members.md" for docname, page in pages.items() if page.has_members}
+    # Until this build completes, the output is not current, and both the old
+    # and the new pages are `build`'s to prune later.
+    write_build_state(dest, previous | expected)
     bar = Progress("Converting", len(pages))
 
     for index, (docname, page) in enumerate(sorted(pages.items()), 1):
-        page_path = dest / f"{docname}.md"
-        expected.add(page_path)
-        if write_if_changed(page_path, render_page(page, renderer)):
+        if write_if_changed(dest / f"{docname}.md", render_page(page, renderer)):
             written += 1
         if page.has_members:
-            members_path = dest / f"{docname}.members.md"
-            expected.add(members_path)
-            if write_if_changed(members_path, render_members(page, renderer)):
+            if write_if_changed(dest / f"{docname}.members.md", render_members(page, renderer)):
                 written += 1
 
         title = renderer.inline(page.title, docname, plain=True)
@@ -1130,21 +1129,17 @@ def run_build(args: argparse.Namespace) -> int:
     )
     tsv(dest / "members.tsv", ("name", "kind", "signature", "flags", "deprecated_in", "replacement", "note", "path"), member_rows)
 
-    # `build` owns the top-level folders the inventory names, so a page there
-    # that produced no output this run -- dropped upstream, newly excluded, or
-    # left over from a one-time --include-all build -- is stale and can go.
-    # But only from a complete mirror: a page absent from a half-synced mirror
-    # produced no output either, and pruning then would mass-delete good
-    # pages. The same goes for a hollow inventory -- valid zlib but zero
-    # parseable pages leaves both `absent` and `pages` empty, and pruning
-    # against an empty `expected` would delete every generated page.
-    roots = {docname.split("/", 1)[0] for docname in docnames if "/" in docname}
-    complete = not absent and bool(pages)
-    pruned = prune_stale(dest, expected, roots) if complete else 0
-    # Only a complete build is worth remembering; an incomplete one must
-    # run again after the next sync.
-    if complete:
-        write_build_state(dest, inputs, bool(args.include_all))
+    # A page an earlier build wrote and this one did not -- dropped upstream,
+    # newly excluded, or left over from a one-time --include-all build -- is
+    # stale and can go. But only from a complete mirror: a page absent from a
+    # half-synced mirror produced no output either, and pruning then would
+    # mass-delete good pages. The same goes for a hollow inventory -- valid
+    # zlib but zero parseable pages leaves both `absent` and `pages` empty,
+    # and pruning against an empty `expected` would delete every page.
+    pruned = 0
+    if pages and not absent:
+        pruned = prune_stale(dest, previous, expected)
+        write_build_state(dest, expected, inputs, bool(args.include_all))
 
     print(f"\nDone. {len(pages)} pages, {len(member_rows)} members.")
     if skipped:
@@ -1295,11 +1290,7 @@ def build_parser() -> argparse.ArgumentParser:
         nargs="?",
         default=DEFAULT_REFERENCES,
         metavar="PATH",
-        help=(
-            "where to write the output (default: references/documentation/); "
-            "build owns the folders under it that the documentation names, "
-            "api/ and topics/ among them, and deletes any Markdown there it did not write"
-        ),
+        help="where to write the output (default: references/documentation/)",
     )
     build.add_argument("--force", action="store_true", help="rebuild even when the output is already current")
     build.add_argument(
