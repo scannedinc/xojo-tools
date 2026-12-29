@@ -8,7 +8,9 @@
 #   1. No email address in any file being committed. Addresses on the
 #      documentation-reserved domains (example.com/.org/.net, *.example,
 #      *.invalid, *.test) are allowed.
-#   2. The identical copies of helptext.py stay identical.
+#   2. The identical copies of the shared modules (helptext.py, and the
+#      httpclient.py and progress.py the documentation skills share)
+#      stay identical. Copies are found by name under plugins/*/skills.
 #   3. Every skill folder under plugins/*/skills carries a LICENSE file
 #      (that exact name, no extension) identical to the repository LICENSE.
 #   4. Every staged .json file parses as JSON.
@@ -43,14 +45,15 @@ if [ "$fail" -ne 0 ]; then
     echo "Remove the address, or use one on example.com." >&2
 fi
 
-# --- 2. helptext.py copies --------------------------------------------------
-canon="plugins/xojo/skills/xojo/scripts/helptext.py"
-copies="plugins/xojo/skills/xojo-lint/scripts/helptext.py
-plugins/xojo/skills/xojo-ide/scripts/xojoctl/helptext.py"
-
-canon_sha=$(git ls-files -s "$canon" | awk '{print $2}')
-if [ -n "$canon_sha" ]; then
-    for copy in $copies; do
+# --- 2. Shared module copies ------------------------------------------------
+# Each line names a canonical file and its copies. Skills install on their
+# own, so they cannot share one module on disk.
+check_copies() {
+    canon="$1"
+    shift
+    canon_sha=$(git ls-files -s "$canon" | awk '{print $2}')
+    [ -n "$canon_sha" ] || return 0
+    for copy in "$@"; do
         copy_sha=$(git ls-files -s "$copy" | awk '{print $2}')
         if [ -n "$copy_sha" ] && [ "$copy_sha" != "$canon_sha" ]; then
             echo "pre-commit: $copy differs from $canon" >&2
@@ -58,7 +61,18 @@ if [ -n "$canon_sha" ]; then
             fail=1
         fi
     done
-fi
+}
+# The copies are found by name under every skill's scripts/ folder (one
+# level of nesting included, for xojoctl/), so a new skill that copies a
+# module is checked the moment it is committed.
+for module in helptext.py httpclient.py progress.py; do
+    canon="plugins/xojo/skills/xojo/scripts/$module"
+    copies=$(git ls-files "plugins/*/skills/*/scripts/$module" "plugins/*/skills/*/scripts/*/$module" \
+        | grep -vx "$canon")
+    [ -n "$copies" ] || continue
+    # shellcheck disable=SC2086
+    check_copies "$canon" $copies
+done
 
 # --- 3. LICENSE copies ------------------------------------------------------
 # Skill folders are found by glob, not listed, so a new skill is checked the

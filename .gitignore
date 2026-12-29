@@ -20,5 +20,9 @@ __pycache__/
 plugins/xojo/skills/xojo/assets/documentation.xojo.com/
 plugins/xojo/skills/xojo/references/documentation/
 
+# MBS Xojo Plugins documentation archive and the reference output we build from it
+plugins/xojo/skills/xojo-mbs/assets/monkeybreadsoftware.de/
+plugins/xojo/skills/xojo-mbs/references/documentation/
+
 # Playwright MCP session artifacts
 .playwright-mcp/

@@ -52,4 +52,16 @@ DocIcon=ProjectName.xojo_resources;&h0
 
 The suffix is the hexadecimal byte offset of the selected top-level `ICNS` record within that file. See [xojo-resources.md](xojo-resources.md).
 
-When the special project-wide copy exists, its definitions retain the same field values and optional document icon as the definitions in the `FileTypes`/`pFTy` block named `FileTypes`. Other groups have no project-wide copy.
+A file type's document icon is in one of three states, and tagged text keeps them apart:
+
+- A file type with no icon states no `DocIcon` line.
+- A file type whose icon holds no elements states a `DocIcon` that selects its own empty 12-byte `ICNS` record; no other `DocIcon` or `AppIcon` value selects that record.
+- A file type with icon data states a `DocIcon` that selects a record with one chunk for each of its elements that has data, in element order and with the element's code. A chunk whose payload is not a PNG carries the element's bytes unchanged; an IDE save is observed to re-encode PNG payloads, so a PNG chunk's bytes can differ from its element's.
+
+In RbBF the three states are an `fTyp` with no `Icon` group, an `Icon` group with no `elem` children, and an `Icon` group with at least one `elem` that has data. A current IDE save of an RbBF project preserves the state, whether it writes RbBF or tagged text.
+
+A text-to-binary writer inverts this mapping. It writes no `Icon` group when `DocIcon` is absent, as the IDE does, and an empty `Icon` group for a `DocIcon` that selects an empty record. A record with chunks becomes a populated group; [xojo-resources.md](xojo-resources.md#rbbf-icon-groups) describes the empty compatibility masks that accompany any PNG chunks. How the IDE imports a `DocIcon` that selects an empty record is not established. Because a resources file carries no zero-length element, a file type whose `Icon` group has only `elem` children without data would also state a `DocIcon` that selects an empty record, and tagged text could not tell it apart from a file type whose icon holds no elements. No observed file type has such a group.
+
+When the special project-wide copy exists, it repeats the definitions of the `FileTypes`/`pFTy` block named `FileTypes` in the same order, with the same field values and the same document icon state. A reader treats the group as authoritative. Observed copies written in the oldest `fTyp` layout, whose definitions have none of the records from `cnfT` through `FTpt`, differ in one respect: they omit the `Name` record that the group's definitions carry. A current IDE save supplies that `Name` from the group, so in a project it has written, each copied definition matches its group definition record for record. Other groups have no project-wide copy.
+
+A current IDE save also completes each definition written in an older `fTyp` layout, in every file type group and in the project-wide copy alike. It adds each missing record at its place in the `fTyp` record order given in [xojo-binary-project.md](xojo-binary-project.md#ordering) and leaves the records already present unchanged; the observed values it supplies are an empty `cnfT`, `dscR` and `mimT`, `imPo` `1`, `FTRk` `9` and `FTpt` `public.data`. A conversion that preserves rather than migrates retains the layout it reads.

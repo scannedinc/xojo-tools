@@ -105,6 +105,8 @@ The JSON result names which mechanism ran. A reload discards unsaved changes lik
 xojoctl reload --discard --file Utils/Customer.xojo_code --file wnMain.xojo_window
 ```
 
+A project in Agentic Mode (`AgenticMode=True` in the manifest, on Xojo 2026r3 or later) does not need a reload: the IDE reloads files changed on disk itself.
+
 ### Analyze the project
 
 ```console

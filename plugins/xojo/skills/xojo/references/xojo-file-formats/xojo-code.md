@@ -12,6 +12,7 @@
 | `WebPage` | Web page or Web dialog (`Begin` class distinguishes them) | [xojo-code-ui.md](xojo-code-ui.md) |
 | `WebContainerControl` | Web container | [xojo-code-ui.md](xojo-code-ui.md) |
 | `WebStyle` | legacy Web style definition | [xojo-code-ui.md](xojo-code-ui.md) |
+| `Toolbar` | Web toolbar project item | [xojo-code-ui.md](xojo-code-ui.md) |
 | `MobileScreen` | current mobile screen | [xojo-code-ui.md](xojo-code-ui.md) |
 | `MobileContainer` | current mobile container | [xojo-code-ui.md](xojo-code-ui.md) |
 | `IOSContainerControl` | older iOS container or custom table cell | [xojo-code-ui.md](xojo-code-ui.md) |

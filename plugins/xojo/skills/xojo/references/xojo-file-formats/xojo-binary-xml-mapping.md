@@ -32,13 +32,15 @@ Spaces shown inside backticks are significant. For example, `Img `, `Lib `, and 
 | `pVew` | `Window` | `xWbC` | `WebContainer` |
 | `xWbV` | `WebView` | `pLib` | `Library` |
 | `iosv` | `IOSView` | `pWSe` | `WebSession` |
-| `pWPg` | `WebView` |  |  |
+| `pWPg` | `WebView` | `xWTb` | `WebToolbar` |
 | `pDC1` | `PostgreSQLConnection` | `pDC3` | `MySQLConnection, ` |
-| `pDC4` | `ODBCConnection` |  |  |
+| `pDC4` | `ODBCConnection` | `Picn` | `Icon` |
 
-An empty obsolete `pItm` block has no XML block. Unknown nonempty block tags must not be treated as `pItm` or discarded.
+An empty `pItm` block has no XML block. Its ID is the `Edpt` of one open editor (`SEdr`) in the `pUIs` UI-state block. Unknown nonempty block tags must not be treated as `pItm` or discarded.
 
-Four of these tags belong to superseded generations and survive only in projects written before the rename. `iosv` is the legacy iOS view: the modern IDE preserves it rather than migrating it, so a current project can still contain one. `pExt` is an external project item — the block form of what a manifest references as a `.xojo_binary_code` or `.xojo_xml_code` file outside the project directory. `pWSe` and `pWPg` are the Web 1.0 spellings of `xWSs` and `xWbV`; both legacy tags carry the same XML block types as their successors.
+Among the mapped block tags, `pWSe`, `pWPg`, and `iosv` belong to superseded generations. `pWSe` and `pWPg` are the Web 1.0 spellings of `xWSs` and `xWbV` and occur in projects written before the rename; both legacy tags carry the same XML block types as their successors. `iosv` is the legacy iOS view: the modern IDE preserves it rather than migrating it, so a current project can still contain one.
+
+`pExt` is not a legacy tag; current binary projects still use it. It is an external project item: the block form of a manifest row that names an external `.xojo_binary_code` or `.xojo_xml_code` file, or a `.rbo` or `.xml` file, the earlier extensions of those two forms. The file can sit in the project's folder, in a folder below it, or outside the project's folder; see [xojo-project.md](xojo-project.md#external-items-in-binary-form).
 
 ## Record tags
 
@@ -159,7 +161,7 @@ Four of these tags belong to superseded generations and survive only in projects
 | `Strx` | `Structure` | `text` | `ItemText` |
 | `Supr` | `Superclass` | `ti  ` | `ToolItem` |
 | `USng` | `Using` | `tims` | `ToolItemAllowMulticolorSymbol` |
-| `tis ` | `ToolItemSymbol` |  |  |
+| `tis ` | `ToolItemSymbol` | `symb` | `ItemSymbol` |
 | `SwSt` | `StudioWindowState` | `tout` | `Timeout` |
 | `SySF` | `SystemFlags` | `tran` | `ItemTransparent` |
 | `TVew` | `DefaultTabletViewID` | `tyin` | `ThreadYieldInterval` |
@@ -231,6 +233,6 @@ The contextual scalar rules are:
 - `data` and `name` are `Int ` inside `WarningPreferences` and `Strn` elsewhere.
 - `type` is `Int ` when its content is a valid decimal integer and `Strn` otherwise.
 - a scalar `Rpsc` (`ReportSection`) is `Strn`; a nested one is a group.
-- `PVal` occurs as `Int `, `Dbl `, and `Strn`. The compact XML `PropertyVal` representation does not encode that type explicitly, and the exact original type is not always recoverable from the property name and lexical value.
+- `PVal` occurs as `Int `, `Dbl `, and `Strn`. In the short `PDef` layout of early binary projects, which holds only `name`, an optional `Enco`, and `PVal`, it is observed only as `Int ` or `Strn`. The compact XML `PropertyVal` representation does not encode that type explicitly, and the exact original type is not always recoverable from the property name and lexical value.
 
 If a field contradicts its established scalar type, preserve the original typed RbBF record rather than coercing it solely from its XML-looking text.

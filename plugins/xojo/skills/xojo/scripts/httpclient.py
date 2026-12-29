@@ -9,6 +9,13 @@ retried once on a fresh connection.
 A connection leaves the pool while its response is open and returns only
 once the body is fully read, so two interleaved requests to one host can
 never share a socket; the second simply opens its own connection.
+
+IDENTICAL COPIES -- MAINTAIN TOGETHER. The xojo and xojo-mbs skills each
+carry this module, and xojo-tools' pre-commit hook enforces that the two
+stay identical. Apply every edit to both:
+
+    plugins/xojo/skills/xojo/scripts/httpclient.py
+    plugins/xojo/skills/xojo-mbs/scripts/httpclient.py
 """
 
 from __future__ import annotations

@@ -2,24 +2,20 @@
 name: xojo
 description: >-
   Look up the Xojo language and framework in a local copy of the official
-  documentation. Use whenever writing, reviewing, explaining or debugging Xojo
-  code, and before using any Xojo class, property, method, event or constant,
-  to confirm it exists, get its exact signature, and check whether it is
-  deprecated. Also use for questions about what a Xojo API does, what replaced
-  a removed one, which controls exist for Desktop, Web, Mobile or Console, or
-  how a Xojo feature works. This is also the skill for questions about API 1.0
-  (which Xojo's own documentation calls "pre-API 2.0") versus API 2.0: how the
-  two differ, whether a symbol is deprecated, which release deprecated it, and
-  what replaced it. The indexes record all of that
-  per member, and the documentation includes Xojo's own articles on moving to
-  API 2.0. Answer such questions here; the xojo-migrate skill converts a
-  project and the user runs it themselves. Also use when reading or editing
-  Xojo project files (.xojo_project, .xojo_code, .xojo_window), when starting a
-  new project, and for Xojo code style: naming case, Var vs Dim, pragmas. Xojo
-  is obscure enough that most examples online use the removed API 1.0 rather
-  than current API 2.0, so do not answer Xojo questions from memory: look them
-  up here. Covers more than two thousand pages and fifteen thousand members,
-  with a replacement recorded for thousands of deprecated ones.
+  documentation. Use whenever writing, reviewing, explaining or debugging
+  Xojo code, and before using any Xojo class, property, method, event or
+  constant, to confirm it exists, get its exact signature, and check whether
+  it is deprecated. Also for what a Xojo API does, what replaced a removed
+  one, which controls exist for Desktop, Web, Mobile or Console, and how a
+  feature works. This is the skill for API 1.0 (which Xojo's own
+  documentation calls "pre-API 2.0") versus API 2.0: how they differ,
+  whether a symbol is deprecated, in which release, and what replaced it;
+  the xojo-migrate skill only converts a project, and the user runs it
+  themselves. Also use when reading or editing Xojo project files
+  (.xojo_project, .xojo_code, .xojo_window), when starting a new project,
+  and for Xojo code style: naming case, Var vs Dim, pragmas. Most Xojo
+  examples online use the removed API 1.0, so never answer Xojo questions
+  from memory: look them up here.
 disable-model-invocation: false
 ---
 
@@ -36,11 +32,12 @@ This skill is a local copy of <https://documentation.xojo.com>, converted to Mar
 The documentation is generated, not committed, so a fresh install has no `references/documentation/` folder. Before the first lookup, and about once a week after that, run this from the skill root:
 
 ```sh
-find assets/documentation.xojo.com/sync-state.json -mtime -7 2>/dev/null | grep -q . \
-  || (python3 scripts/docs.py sync && python3 scripts/docs.py build)
+(find assets/documentation.xojo.com/sync-state.json -mtime -7 2>/dev/null | grep -q . \
+  || python3 scripts/docs.py sync); synced=$?
+python3 scripts/docs.py build && (exit $synced)
 ```
 
-The `find` test passes when the last successful sync is less than a week old, and then nothing runs. Otherwise `sync` downloads the documentation archive, or answers with a cheap no-op when the archive has not changed, and `build` converts the mirror. If the network is unavailable and `references/documentation/` exists, continue with the local copy and tell the user it may be stale.
+The `find` test passes when the last successful sync is less than a week old, and then `sync` is skipped. Otherwise `sync` downloads the documentation archive, or answers with a cheap no-op when the archive has not changed. `build` always runs: it converts the mirror, or does nothing when the output is already current, so an interrupted or failed build is finished on the next run. The command fails when either step fails. If the network is unavailable and `references/documentation/` exists, continue with the local copy and tell the user it may be stale.
 
 ## Start here
 
@@ -226,13 +223,25 @@ The Xojo IDE writes and reads `.xojo_code`, `.xojo_window`, and the other files 
 
 - Follow the file format strictly, as documented in `references/xojo-file-formats/`. Do not add XML-style comments. Do not add any style or structure that the format does not define.
 - Preserve unknown tags, keys, and values. Never invent or renumber project item IDs; other files reference them.
+- Keep items in the order the format defines. The IDE sorts a file only when it rewrites that file, so an item left out of place stays there. The exact comparison is in `references/xojo-file-formats/shared-text-grammar.md`, sections "Item order inside a code region", "Blank lines between regions", and "Property order inside a `Begin` block".
+  - Put a new method, property, constant, or other item at its sorted position inside the section for its kind. Do not put it at the end of the file or next to related code. Names compare without regard to case, and an underscore sorts after every letter: `MakeObject` comes before `m_color`.
+  - Items are grouped in sections by kind. Stored and computed properties are one section. Methods, external methods, and delegates are another. A code region has at most one section of each kind, and the sections go in this order: implemented events, menu handlers, methods, event definitions, notes, properties, constants, structures, enumerations, `#tag Using`, and `#tag ViewBehavior` last. Several `#tag Using` regions go in name order, like the items of any other section. If the section for a new item is missing, create it at its position in that order.
+  - Use one blank line between two items of a section and two blank lines between sections. One pair is an exception: a `#tag Using` region that follows an enumeration takes one blank line. Keep the two blank lines that close a code region after its last item; a region that ends with `#tag ViewBehavior` has none.
+  - Overloads go in order of their parameter lists, compared as text without regard to case. Write each list without the parameter names: the type of each parameter, `()` after the type of an array, and ` = ` with the default value where there is one, joined by `, ` and closed by `)`. Drop every modifier, except that `ByRef`, `ByVal`, `Extends`, or `Assigns` stays in front of the first type when it is the first word of the list. `(ByRef a As Integer)` is `BYREF INTEGER)` and comes before `(a As Double)`, which is `DOUBLE)`. A space sorts before `(`, then `)`, then `,`. An array thus comes before a scalar of its type, a parameter with a default comes before the same type without one, and a list comes before a longer list that starts the same.
+  - Overloads whose parameter lists are the same go in order of return type, compared the same way as text: a `Sub` has no return type and comes first, and `As String` comes before `As String()`. Overloads that are the same in both keep the order they have.
+  - `#tag Note` regions go in name order within their own section.
+  - Put a new designer property line at its sorted position in its `Begin` block. Repeated `AutoLayout` lines keep their relative order.
+  - When you rename an item, or change the parameter types of an overload, move it to its new position.
+  - Never reorder the event handlers inside `#tag Events <control-name>`, the fields of a toolbar button or menu item, or build steps. These have no name order.
 - Comments with `//` inside method bodies are acceptable. Use them for clarity. Xojo has no multi-line comment.
 - Do not reference raw file line numbers. The developer views this code in the IDE, where the numbering of the text file has no meaning. Count within the method instead: "lines 5-7 of the MyFunction function".
-- An open IDE does not see disk edits. The IDE keeps the whole project in memory and does not watch the disk, so edits you make while the user has the project open are invisible to it, and an IDE-side save destroys them. The sibling `xojo-ide` skill makes the IDE pick them up: `xojoctl reload --discard --file <each file you edited>`, which on Xojo 2026r3 or later reloads just those items, and on older IDEs closes and reopens the whole project for you. Include the `.xojo_project` among the files if you edited it. Reload after every batch of disk edits, also so the user sees your changes as you work.
+- How an open IDE picks up disk edits depends on Agentic Mode. The mode is in effect only when both are true: the running IDE is Xojo 2026r3 or later (`xojoctl version` in the sibling `xojo-ide` skill reports it), and the `.xojo_project` manifest has `AgenticMode=True`.
+  - **Mode in effect:** rely on it. The IDE watches the project directory and reloads a changed file itself within a few seconds. Do not run `xojoctl reload --discard`: it is not needed, and it discards every unsaved change the user has in the IDE. The automatic reload discards unsaved changes too: those to the edited item for a code file, and those to every item for the manifest or the Build Automation file. Have the user save in the IDE before you edit any project file. To add an item, save first, then write its file, then its manifest row. The other editing rules are in `references/xojo-file-formats/agentic-mode.md`.
+  - **Every other case:** an IDE older than 2026r3 (even if the manifest has `AgenticMode=True`, which that IDE ignores), or a manifest with `AgenticMode=False` or no such key. The IDE keeps the whole project in memory and does not watch the disk, so your edits are invisible to it, and an IDE-side save destroys them. Run `xojoctl reload --discard --file <each file you edited>` after every batch of disk edits, also so the user sees your changes as you work. Include the `.xojo_project` among the files if you edited it. On Xojo 2026r3 or later this reloads just those items; on older IDEs it closes and reopens the whole project for you.
 
 ## Validating project changes
 
-After creating or editing a project in Xojo Project format, validate it with the `xojo-lint` skill, which ships beside this one. Its `xojo_lint.py` script checks the structure of every `.xojo_*` file and conservatively repairs safe serialization details. Load that skill for the commands and the diagnostic codes. Never format a project the user has designated read-only.
+After creating or editing a project in Xojo Project format, validate it with the `xojo-lint` skill, which ships beside this one. Its `xojo_lint.py` script checks the structure of every `.xojo_*` file, warns about items and designer properties that are out of order, and repairs both together with other safe serialization details. Load that skill for the commands and the diagnostic codes. Never format a project the user has designated read-only.
 
 ## Scope
 
@@ -240,6 +249,6 @@ This skill covers the current documented API and everything that Xojo marks depr
 
 - the IDE itself
 - licensing
-- third-party plugins
+- third-party plugins. The MBS Xojo Plugins have their own skill, `xojo-mbs`, which ships beside this one: use it for any identifier that ends in `MBS`. Do not reach for those plugins unprompted: a developer may not own them, so add an MBS dependency only to a project that already uses the plugins, or when the user asks.
 
 The build excludes Spanish translations, drafts, and legal pages.

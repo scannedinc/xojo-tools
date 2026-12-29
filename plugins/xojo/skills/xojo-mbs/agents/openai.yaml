@@ -1,0 +1,6 @@
+interface:
+  display_name: "Xojo MBS Plugins"
+  short_description: "Look up the MBS Xojo Plugins documentation"
+  default_prompt: "Use $xojo-mbs to confirm an MBS plugin class or member exists, get its signature, and check which plugin and platforms it needs."
+policy:
+  allow_implicit_invocation: true
