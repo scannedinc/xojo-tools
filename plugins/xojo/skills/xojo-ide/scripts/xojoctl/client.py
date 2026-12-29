@@ -252,8 +252,13 @@ class Client:
     def claimed_at(self) -> Dict[str, float]:
         return dict(self._claimed_at)
 
-    def exchange(self, script: str, ceiling: Optional[float] = None) -> Exchange:
-        """Send one IDE Script and wait for the reply carrying our tag."""
+    def exchange(self, script: str, ceiling: Optional[float] = None,
+                 claim_load_report: bool = False) -> Exchange:
+        """Send one IDE Script and wait for the reply carrying our tag.
+
+        A load report is claimed as the reply only when the script reloads;
+        otherwise it stays in the journal, where collect_tag finds it.
+        """
         with self._io:
             tag = self._next_tag()
             # Cursor taken BEFORE the write so a reply that lands while we are
@@ -284,7 +289,8 @@ class Client:
                         continue
                     slice_ = min(slice_, until_hint)
                 m, cursor, skipped, over = self._journal.wait_once(
-                    cursor, lambda x: x.tag == tag, slice_)
+                    cursor, lambda x: x.tag == tag and (
+                        claim_load_report or not is_load_report(x)), slice_)
                 strays.extend(skipped)
                 lost += over
                 if m is not None:

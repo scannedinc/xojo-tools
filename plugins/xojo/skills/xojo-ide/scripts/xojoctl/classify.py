@@ -117,6 +117,12 @@ class Classification:
     payload: Any = None
 
 
+def is_load_report(msg: Message) -> bool:
+    """A bare loadError: Agentic Mode sends one unasked, under our last tag."""
+    env = msg.envelope
+    return isinstance(env, dict) and locate_diagnostics(env)[0] == "loadError"
+
+
 def classify(msg: Message) -> Classification:
     env = msg.envelope
     if env is None:
@@ -210,6 +216,7 @@ __all__ = [
     "Verdict",
     "_has_fatal_open_error",
     "classify",
+    "is_load_report",
     "locate_diagnostics",
     "split_script_diagnostics",
 ]

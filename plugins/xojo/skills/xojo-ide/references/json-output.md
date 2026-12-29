@@ -72,7 +72,7 @@ The IDE's own shapes are awkward, so `xojoctl` normalizes them.
   - `result.items` lists one `{item, file, xml_external, manifest, reloaded}` per target. `item` is the dotted Navigator path that was sent, and `result.item` repeats the first one.
   - Three notes explain a reload that did more than you asked for:
     - **`item_reload_unsupported`**: the IDE is older than 2026r3, so the whole project was reloaded. It carries `ide_version`.
-    - **`item_reload_full_fallback`**: some target could not be reloaded on its own, so the whole project was. Its `targets[].reason` gives why: `xml_external`, `manifest` (the `.xojo_project` was among the files), or `not_in_ide` (the manifest on disk names an item the IDE's copy does not have yet).
+    - **`item_reload_full_fallback`**: some target could not be reloaded on its own, so the whole project was. Its `targets[].reason` gives why: `xml_external`, `manifest` (the `.xojo_project` was among the files), `build_automation` (the Build Automation file), or `not_in_ide` (the manifest on disk names an item the IDE's copy does not have yet).
     - **`reload_keeper_project`**: the fallback held a placeholder project open, because the IDE quits when its last project closes.
   - A Reload Project on a project saved by an older IDE comes back as `outcome: "open_errors"` with exit 0 and an `IDE Version Conflict` warning in `diagnostics`. This is the same result `open` gives for that project.
 

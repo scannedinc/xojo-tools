@@ -5,10 +5,12 @@ from __future__ import annotations
 import argparse
 import os
 import secrets
+import shutil
 import sys
 import tempfile
 import time
 import unicodedata
+from dataclasses import replace
 from typing import Any, Dict, List, Optional, Sequence
 
 from .constants import *  # noqa: F401,F403
@@ -38,9 +40,18 @@ _VERDICT_SEVERITY = (Verdict.OK, Verdict.WARNINGS, Verdict.EMPTY,
 
 
 def worst_of(parts: Sequence[Classification]) -> Optional[Classification]:
-    """The most severe classification; first wins on equal severity."""
-    return max(parts, key=lambda c: _VERDICT_SEVERITY.index(c.verdict),
-               default=None)
+    """The most severe classification; first wins on equal severity.
+
+    Load reports are merged: one can arrive per problem, and a warning that
+    came first must not hide a later fatal error.
+    """
+    worst = max(parts, key=lambda c: _VERDICT_SEVERITY.index(c.verdict),
+                default=None)
+    if worst is None or worst.verdict is not Verdict.OPEN_ERRORS:
+        return worst
+    loads = [c for c in parts if c.verdict is Verdict.OPEN_ERRORS]
+    return replace(worst, errors=[e for c in loads for e in c.errors],
+                   fatal=any(c.fatal for c in loads))
 
 
 def apply_classification(res: Result, cl: Classification,
@@ -167,8 +178,9 @@ def cmd_analyze(args: argparse.Namespace, res: Result) -> None:
                              and m.envelope.get("response") == ANALYZE_SENTINEL)]
 
         extras = _extras()
-        if not extras and (ex.result.verdict is Verdict.OK
-                           and ex.result.text == ANALYZE_SENTINEL):
+        if (all(map(is_load_report, extras))
+                and ex.result.verdict is Verdict.OK
+                and ex.result.text == ANALYZE_SENTINEL):
             # The claimed reply is the sentinel and nothing else has arrived:
             # either the analysis is clean, or it is dirty and the buildError
             # lost the race by MORE than the split window. Give it the
@@ -199,7 +211,8 @@ def cmd_analyze(args: argparse.Namespace, res: Result) -> None:
         res.result["session"] = session
 
     cl = ex.result
-    parts = [cl] + [classify(m) for m in extras]
+    parts = [cl] + [classify(m) for m in extras if not is_load_report(m)]
+    loads = [classify(m) for m in extras if is_load_report(m)]
     if any(c.verdict is Verdict.OK and c.text == ANALYZE_ITEM_MISSING
            for c in parts):
         raise XojoError(
@@ -214,7 +227,16 @@ def cmd_analyze(args: argparse.Namespace, res: Result) -> None:
             Verdict.OK, key="buildError",
             note="analysis reported zero errors and zero warnings")
     cl = worst_of(parts) or cl
+    if loads and cl.verdict is Verdict.OK:
+        cl = worst_of(loads) or cl
+        loads = []
     apply_classification(res, cl, getattr(args, "warnings_as_errors", False))
+    if loads:
+        # The analysis is the verdict; the load problems are still reported.
+        res.diagnostics += normalize(worst_of(loads))
+        for n, d in enumerate(res.diagnostics, 1):
+            d["id"] = "d%d" % n
+        res.recount()
 
     sev = getattr(args, "severity", "all")
     if sev == "errors":
@@ -290,7 +312,7 @@ def cmd_build(args: argparse.Namespace, res: Result) -> None:
 
             tagged = _parts()
             answers = [classify(m) for m in tagged if not _is_sentinel(m)]
-            if not answers:
+            if all(c.key == "loadError" for c in answers):
                 # Only the sentinel arrived. Either BuildApp printed nothing,
                 # or the answer is trailing its own sentinel -- so give it the
                 # trailing window before calling the build empty.
@@ -749,12 +771,12 @@ MajorVersion=1
 def _keeper_project() -> str:
     """Write the placeholder project the close-and-reopen holds open.
 
-    Rewritten on every use -- two small files -- so a stale or damaged
-    copy can never be what the IDE is asked to open.
+    The folder is new and private on every use, so another user of a shared
+    temp directory can neither block it nor choose what the IDE opens.
     """
-    folder = os.path.join(tempfile.gettempdir(), KEEPER_DIR_NAME)
+    folder = tempfile.gettempdir()
     try:
-        os.makedirs(folder, exist_ok=True)
+        folder = tempfile.mkdtemp(prefix="xojoctl-keeper-")
         for name, text in ((KEEPER_PROJECT_NAME, _KEEPER_MANIFEST),
                            ("App.xojo_code", _KEEPER_APP)):
             with open(os.path.join(folder, name), "wb") as f:
@@ -790,7 +812,7 @@ def _reload_targets(path: Optional[str], items: Sequence[str],
         full = os.path.abspath(f)
         if same_file(path, full):
             targets.append({"item": None, "file": f, "xml_external": False,
-                            "manifest": True})
+                            "build_automation": False, "manifest": True})
             continue
         it = item_for_file(path, full, manifest)
         if it is None:
@@ -799,11 +821,14 @@ def _reload_targets(path: Optional[str], items: Sequence[str],
                 "Pass --item NAME, or reload the whole project with a plain "
                 "'reload --discard'." % (f, path))
         targets.append({"item": it.nav_path, "file": f,
-                        "xml_external": it.xml_external, "manifest": False})
+                        "xml_external": it.xml_external,
+                        "build_automation": it.build_automation,
+                        "manifest": False})
     for name in items:
         it = item_for_name(name, manifest)
         targets.append({"item": name, "file": None,
                         "xml_external": bool(it and it.xml_external),
+                        "build_automation": bool(it and it.build_automation),
                         "manifest": False})
     unique: List[Dict[str, Any]] = []
     seen = set()
@@ -820,6 +845,8 @@ def _fallback_reason(t: Dict[str, Any]) -> str:
         return "manifest"
     if t["xml_external"]:
         return "xml_external"
+    if t["build_automation"]:
+        return "build_automation"
     return "not_in_ide"
 
 
@@ -833,7 +860,8 @@ def _close_and_reopen(client: Client, res: Result,
     keeper = None
     if sys.platform != "darwin" and res.project.get("window_count") == 1:
         keeper = _keeper_project()
-    ex = client.exchange(script_close_and_reopen(keeper))
+    ex = client.exchange(script_close_and_reopen(keeper),
+                         claim_load_report=True)
     parts = _judged_parts(client, ex)
     if any(c.verdict is Verdict.OK and c.text == RELOAD_NO_PATH
            for c in parts):
@@ -854,6 +882,9 @@ def _close_and_reopen(client: Client, res: Result,
             "after the close and reopen the front project is %s, "
             "not %s; check the IDE before editing anything."
             % (front or "unknown", path))
+    if keeper:
+        # Kept when anything above failed: the IDE may still have it open.
+        shutil.rmtree(os.path.dirname(keeper), ignore_errors=True)
     return parts
 
 
@@ -891,7 +922,8 @@ def cmd_reload(args: argparse.Namespace, res: Result) -> None:
         path = _front_project_path(client)
         res.project["path"] = path
         targets = _reload_targets(path, items, files)
-        full = [t for t in targets if t["manifest"] or t["xml_external"]]
+        full = [t for t in targets if t["manifest"] or t["xml_external"]
+                or t["build_automation"]]
         if not supported:
             if not path:
                 raise XojoError(
@@ -904,7 +936,7 @@ def cmd_reload(args: argparse.Namespace, res: Result) -> None:
                                       ide_version=raw or None))
         elif not targets or full:
             parts = _judged_parts(client, client.exchange(
-                script_reload_project()))
+                script_reload_project(), claim_load_report=True))
             mechanism = "reload_project"
         else:
             for t in targets:
@@ -922,7 +954,7 @@ def cmd_reload(args: argparse.Namespace, res: Result) -> None:
                 full = missing
                 missing = []
                 parts.extend(_judged_parts(client, client.exchange(
-                    script_reload_project())))
+                    script_reload_project(), claim_load_report=True)))
                 mechanism = "reload_project"
     if full and supported:
         res.notes.append(note(Note.ITEM_RELOAD_FULL_FALLBACK, targets=[

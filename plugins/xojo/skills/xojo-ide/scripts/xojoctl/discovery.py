@@ -175,7 +175,8 @@ def discover_port(quick: float = 6.0, patient: float = FIRST_REPLY_CEILING,
         # the real IDE was listening again seconds later.
         candidates = listening_ports(pids) or candidates
         round_started = time.monotonic()
-        share = (deadline - round_started) / len(candidates)
+        share = min(PATIENT_PROBE,
+                    (deadline - round_started) / len(candidates))
         for port in candidates:
             remaining = deadline - time.monotonic()
             if remaining <= 0:

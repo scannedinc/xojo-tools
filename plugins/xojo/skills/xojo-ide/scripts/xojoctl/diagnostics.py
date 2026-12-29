@@ -289,8 +289,8 @@ class Note:
     ITEM_RELOAD_FULL_FALLBACK = (
         "item_reload_full_fallback", "info",
         "ReloadProjectItem cannot reload every target here -- an external "
-        "item in XML format, an edited .xojo_project manifest, or a file the "
-        "IDE's copy of the project does not have yet -- so the whole project "
+        "item in XML format, an edited .xojo_project manifest, the Build "
+        "Automation file, or an item it did not find -- so the whole project "
         "was reloaded with ReloadProject instead. 'targets' says why.", None)
     RELOAD_KEEPER = (
         "reload_keeper_project", "info",

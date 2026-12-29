@@ -47,6 +47,11 @@ class ManifestItem:
     def xml_external(self) -> bool:
         return self.rel_path.lower().endswith(XML_EXTERNAL_SUFFIX)
 
+    @property
+    def build_automation(self) -> bool:
+        """ReloadProjectItem returns False for it (2026r3.1, macOS)."""
+        return self.kind == "BuildSteps"
+
 
 def load_manifest(project_path: str) -> List[ManifestItem]:
     """Every item row of the manifest, each with its dotted Navigator path."""

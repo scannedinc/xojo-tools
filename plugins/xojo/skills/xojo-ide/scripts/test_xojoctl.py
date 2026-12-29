@@ -360,6 +360,7 @@ class MockIDE:
         self.close_fails = False     # CloseProject replies a scriptError
         self.reload_items = {"window1"}  # what ReloadProjectItem finds (lowercase)
         self.reload_load_error = False   # ReloadProject sends a bare loadError
+        self.reload_fatal = False    # ...followed by a fatal one
         self._dir = None
         if X.IS_WINDOWS:
             self._srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -475,6 +476,19 @@ class MockIDE:
                 "warnings": [{"type": "Code", "message": "w"}], "errors": []}}})
             self._send(conn, {"tag": tag, "response": X.BUILD_SENTINEL})
             return
+        if "LOADFIRST" in script:
+            # Agentic Mode's own reload report lands under our tag, well
+            # before the analysis we asked for.
+            self._send(conn, {"tag": tag, "response": {"loadError": {
+                "type": "Missing Item", "severity": "error"}}})
+            time.sleep(0.6)
+            kind = ("errors" if "ERR" in script else
+                    "warnings" if "WARN" in script else None)
+            if kind:
+                self._send(conn, {"tag": tag, "response": {"buildError": {
+                    kind: [{"type": "Code", "message": "boom"}]}}})
+            self._send(conn, {"tag": tag, "response": X.ANALYZE_SENTINEL})
+            return
         if "SENTFIRST" in script:
             # A dirty analyze whose sentinel wins the race by MORE than the
             # split window (but within the trailing window).
@@ -563,6 +577,9 @@ class MockIDE:
                     "type": "IDE Version Conflict",
                     "projectVersion": "2026.021", "ideVersion": "2026.030",
                     "severity": "warning"}}})
+            if self.reload_fatal:
+                self._send(conn, {"tag": tag, "response": {"loadError": {
+                    "type": "Unreadable Project", "isFatal": True}}})
             self._send(conn, {"tag": tag, "response": "reloaded"})
             return
         if "EMPTY" in script:
@@ -1375,6 +1392,12 @@ def test_reload_semantics() -> None:
           "If WindowCount > 1 Then\nSelectWindow(1)\nCloseProject(False)"
           in k, True)
     kp = X._keeper_project()
+    other = X._keeper_project()
+    check("keeper: every use gets its own folder",
+          os.path.dirname(kp) != os.path.dirname(other), True)
+    if not X.IS_WINDOWS:
+        check("keeper: only this user can enter the folder",
+              os.stat(os.path.dirname(kp)).st_mode & 0o077, 0)
     with open(kp, "rb") as f:
         body = f.read()
     check("keeper: the placeholder project is written with CRLF endings",
@@ -1382,6 +1405,8 @@ def test_reload_semantics() -> None:
     check("keeper: it declares an App item the IDE can load",
           os.path.exists(os.path.join(os.path.dirname(kp), "App.xojo_code")),
           True)
+    for p in (kp, other):
+        shutil.rmtree(os.path.dirname(p), ignore_errors=True)
 
 
 _PROBE_MANIFEST = (
@@ -1398,6 +1423,7 @@ _PROBE_MANIFEST = (
     "DesktopWindow=wnMain;UI/Desktop/Tablet/wnMain.xojo_window;&h0000000088880FFF;&h0000000077770FFF;false\r\n"
     "Class=XmlThing;XmlThing.xojo_xml_code;&h000000005A5A0FFF;&h0000000000000000;false\r\n"
     "Class=BinThing;BinThing.xojo_binary_code;&h000000006B6B0FFF;&h0000000000000000;false\r\n"
+    "BuildSteps=Build Automation;Build Automation.xojo_code;&h000000007C7C0FFF;&h0000000000000000;false\r\n"
     "AppIcon=Probe.xojo_resources;&h0\r\n"
 )
 
@@ -1411,7 +1437,8 @@ def _probe_project() -> str:
     for rel in ("App.xojo_code", "Utils/Alpha.xojo_code",
                 "Utils/Inner/Beta.xojo_code", "Tools.xojo_code",
                 "Tools/Gamma.xojo_code", "UI/Desktop/Tablet/wnMain.xojo_window",
-                "XmlThing.xojo_xml_code", "BinThing.xojo_binary_code"):
+                "XmlThing.xojo_xml_code", "BinThing.xojo_binary_code",
+                "Build Automation.xojo_code"):
         full = os.path.join(root, *rel.split("/"))
         os.makedirs(os.path.dirname(full), exist_ok=True)
         with open(full, "w") as f:
@@ -1678,6 +1705,7 @@ def test_discovery_budget() -> None:
     """
     print("\nport discovery budget")
     old = (X.xojo_pids, X.listening_ports, X.probe_port)
+    old_cap = X.PATIENT_PROBE
     calls = []
     try:
         set_global("xojo_pids", lambda: {1})
@@ -1728,11 +1756,18 @@ def test_discovery_budget() -> None:
 
         def shifting_ports(pids):
             scans.append(1)
-            return [50097] if len(scans) == 1 else [24087, 50097]
+            return [50097] if len(scans) <= 2 else [24087, 50097]
 
         set_global("listening_ports", shifting_ports)
-        set_global("probe_port",
-                   lambda port, timeout, token: port == 24087)
+
+        def stray_is_silent(port, timeout, token):
+            # A listener that accepts and says nothing uses its whole turn.
+            if port != 24087:
+                time.sleep(timeout)
+            return port == 24087
+
+        set_global("probe_port", stray_is_silent)
+        set_global("PATIENT_PROBE", 0.3)
         t0 = time.monotonic()
         try:
             port = X.discover_port(quick=0.1, patient=5.0)
@@ -1741,6 +1776,7 @@ def test_discovery_budget() -> None:
         check("discovery rescans and finds a listener that appeared later",
               (port, time.monotonic() - t0 < 2.0), (24087, True))
     finally:
+        set_global("PATIENT_PROBE", old_cap)
         for _n, _v in zip(("xojo_pids", "listening_ports", "probe_port"), old):
             set_global(_n, _v)
 
@@ -1894,6 +1930,21 @@ def test_command_flows() -> None:
         check("analyze: sentinel-first dirty is judged dirty",
               (res.outcome, res.exit_code),
               ("project_errors", X.EX_PROJECT_ERRORS))
+        for kind, want in (("ERR", (1, "project_errors")),
+                           ("WARN", (1, "project_warnings")),
+                           ("", (0, "open_errors"))):
+            set_global("script_analyze_project",
+                       lambda kind=kind: "Print LOADFIRST" + kind)
+            res = run(X.cmd_analyze, item=None, severity="all",
+                      analyze_timeout=5.0, warnings_as_errors=True)
+            check("analyze: an unasked load report hides nothing (%s)"
+                  % (kind or "clean"),
+                  (res.exit_code, res.outcome,
+                   "Missing Item" in [d["type"] for d in res.diagnostics]),
+                  want + (True,))
+            check("analyze: diagnostic ids stay unique (%s)" % (kind or "clean"),
+                  len({d["id"] for d in res.diagnostics}),
+                  len(res.diagnostics))
         set_global("script_analyze_project", old_analyze)
 
         # The appended sentinel ends the wait as soon as the script
@@ -1973,7 +2024,12 @@ def test_command_flows() -> None:
               (True, 0, "reload_project"))
         check("reload: the load report survives as a diagnostic",
               [d["type"] for d in res.diagnostics], ["IDE Version Conflict"])
-        ide.reload_load_error = False
+        ide.reload_fatal = True
+        res = reload()
+        check("reload: a fatal load error after a warning still fails",
+              (res.ok, res.exit_code, [d["type"] for d in res.diagnostics]),
+              (False, 1, ["IDE Version Conflict", "Unreadable Project"]))
+        ide.reload_load_error = ide.reload_fatal = False
         res = reload(item=["Window1"])
         check("reload: item success records the item",
               (res.exit_code, res.result["item"], res.result["scope"],
@@ -2005,6 +2061,15 @@ def test_command_flows() -> None:
         res = reload(item=["xmlthing"])
         check("reload: an --item naming an XML external falls back too",
               res.result["mechanism"], "reload_project")
+        for target in ({"file": [os.path.join(root, "Build Automation.xojo_code")]},
+                       {"item": ["build automation"]}):
+            res = reload(**target)
+            check("reload: Build Automation reloads the whole project (%s)"
+                  % list(target)[0],
+                  (res.exit_code, [t["reason"] for n in res.notes
+                                   if n["code"] == "item_reload_full_fallback"
+                                   for t in n["targets"]]),
+                  (0, ["build_automation"]))
         res = reload(file=[manifest, alpha])
         check("reload: an edited manifest reloads the whole project",
               res.result["mechanism"], "reload_project")

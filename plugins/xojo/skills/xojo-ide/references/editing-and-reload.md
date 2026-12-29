@@ -1,6 +1,6 @@
 # Editing project files while the IDE is open
 
-An agent has two edit paths: the disk (change the text-format project files, then make the IDE reload them) and IDE Script (change code and properties inside the running IDE). This page gives the rules for both, the failure modes, and which path each kind of change requires. Everything here was verified against Xojo 2026r2.1 on macOS. The 2026r3 reload commands were verified against the 2026r3 beta (build 68031) on Windows. The script commands are Xojo's own, documented in the `xojo` skill's mirror under `references/documentation/topics/build_automation/ide_scripting/`; read `project_commands.md` there for the full vocabulary.
+An agent has two edit paths: the disk (change the text-format project files, then make the IDE reload them) and IDE Script (change code and properties inside the running IDE). This page gives the rules for both, the failure modes, and which path each kind of change requires. Everything here was verified against Xojo 2026r2.1 on macOS. The 2026r3 reload commands were verified against the 2026r3 beta (build 68031) on Windows and against 2026r3.1 on macOS. The script commands are Xojo's own, documented in the `xojo` skill's mirror under `references/documentation/topics/build_automation/ide_scripting/`; read `project_commands.md` there for the full vocabulary.
 
 ## The two silent failure modes
 
@@ -35,6 +35,7 @@ How `reload` decides what to do:
 - **`--item NAME`** passes the name straight to `ReloadProjectItem`, which accepts the dotted path or the bare item name without regard to case. Slash-separated paths (`Utils/Customer`) are not found. Both flags repeat, and they can be mixed.
 - **External items in XML format are the exception.** `ReloadProjectItem` cannot reload an item made external as `.xojo_xml_code`. It returns False as if the item did not exist, and the IDE keeps its stale copy. When any target is one, `reload` runs one whole-project Reload Project instead, which does pick XML externals up. The `item_reload_full_fallback` note says so.
 - **An edited `.xojo_project`** means items may have been added, removed or moved, which only a whole-project reload picks up. Include the manifest in `--file` when you edited it, and `reload` falls back the same way. A `--file` whose item the IDE's copy of the project does not have yet (a new item you added to the manifest) also triggers the fallback.
+- **The Build Automation file** also needs a whole-project reload. `ReloadProjectItem` returns False for it.
 - **A mistyped `--item`** is an error (exit 64), after the other items were reloaded.
 - **Before Xojo 2026r3** neither command exists, and `reload` never sends them. Any `--file` or `--item` reload becomes a whole-project close-and-reopen, with an `item_reload_unsupported` note. An unreadable IDE version is treated the same way.
 
@@ -61,7 +62,7 @@ OpenFile(path)
 
 For code and property changes, `xojoctl script` can edit the in-memory project directly, with no reload cycle:
 
-- **Navigate with `Location`.** `Location = "App.Greet"` selects a method; `Location = "Window1.TestButton.Pressed"` selects a control's event handler. `TypeOfCurrentLocation` reports what is selected. `SelectProjectItem` works only for project items (classes, windows, modules); it returns False for members, so use `Location` for anything inside an item.
+- **Navigate with `Location`.** `Location = "App.Greet"` selects a method; `Location = "Window1.TestButton.Pressed"` selects a control's event handler. `TypeOfCurrentLocation` reports what is selected. `SelectProjectItem` works only for project items (classes, windows, modules); it returns False for members, so use `Location` for anything inside an item. After a per-item reload, leave folder names out of the path: `Utils.Alpha.Greet` stops resolving to the method until the whole project is reloaded, while `Alpha.Greet` keeps working. Module names are not affected (`Tools.Gamma.Greet`). Observed on Xojo 2026r3.1 on macOS.
 - **Read and write source with `Text`.** After setting `Location`, `Text` gets or sets the body of the selected method or event handler (the body only, not the declaration). A write lands in the in-memory project and is saved with the next save.
 - **Build multi-line source line by line.** A Xojo string literal cannot span lines: `v = v + "one line" + EndOfLine`, then `Text = v`. Double the quotation marks to embed one: `"Print ""hi"""`.
 - **Set framework properties with `PropertyValue`.** `PropertyValue("Window1.Title") = "New Title"` works on framework-defined properties of project items.
@@ -72,7 +73,7 @@ The safety rules of [Security](security.md) apply doubly here: a generated scrip
 
 ## What only disk edits can do
 
-Window structure is not script-editable: no command places or removes a control, `SubLocations` does not list a window's controls, and `Text` returns nothing for a window itself. To add or rearrange controls, close the project, edit the `.xojo_window` file on disk following the `xojo` skill's `references/xojo-file-formats/`, then reopen—or reload, if the edits already happened while the project was open. On 2026r3, `reload --discard --file` on the `.xojo_window` file reloads just that window. This was verified with a changed window property. Never invent or renumber the `&h` item IDs in project files; other files reference them. The `xojo-lint` skill validates the result before the IDE sees it.
+Window structure is not script-editable: no command places or removes a control, `SubLocations` does not list a window's controls, and `Text` returns nothing for a window itself. To add or rearrange controls, close the project, edit the `.xojo_window` file on disk following the `xojo` skill's `references/xojo-file-formats/`, then reopen—or reload, if the edits already happened while the project was open. On 2026r3, `reload --discard --file` on the `.xojo_window` file reloads just that window. This was verified with a changed window property and with a control added and removed. Never invent or renumber the `&h` item IDs in project files; other files reference them. The `xojo-lint` skill validates the result before the IDE sees it.
 
 ## Verifying a save
 

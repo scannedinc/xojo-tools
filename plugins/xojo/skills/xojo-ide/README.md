@@ -95,7 +95,7 @@ xojoctl close --save
 Some cases make `reload` reload the whole project instead:
 
 - **An XML external.** Any target is an external item in XML format, which `ReloadProjectItem` cannot reload.
-- **An edited manifest.** The `.xojo_project` itself is among the files.
+- **An edited manifest or Build Automation file.** The `.xojo_project` or `Build Automation.xojo_code` is among the files.
 - **A no-target reload on 2026r3.** A plain `reload --discard` runs Reload Project.
 - **An older IDE.** Before 2026r3 it closes the project without saving and reopens it. When the project is the only one open, it holds a placeholder project open across that, since the IDE on Windows quits when its last project closes.
 

@@ -109,6 +109,10 @@ TRAILING_WINDOW = 2.0
 # to cover jitter, not an unsolicited event.
 SPLIT_REPLY_WINDOW = 0.25
 
+# Longest single probe in the patient discovery pass. It has to end for the
+# ports to be listed again, and outlast a cold IDE's slow first reply.
+PATIENT_PROBE = 30.0
+
 ANALYZE_SENTINEL = "__xojoctl_analyze_complete__"
 ANALYZE_ITEM_MISSING = "__xojoctl_item_not_found__"
 BUILD_SENTINEL = "__xojoctl_build_complete__"
@@ -126,7 +130,6 @@ RELOAD_MIN_XOJO_NAME = "2026r3"
 # On Windows (and presumably Linux) the IDE QUITS when its last project
 # closes, so a close-and-reopen of the only open project kills the IDE
 # midway. The fallback holds this placeholder project open across it.
-KEEPER_DIR_NAME = "xojoctl-keeper"
 KEEPER_PROJECT_NAME = "xojoctl-keeper.xojo_project"
 
 # Exit codes
@@ -197,7 +200,6 @@ __all__ = [
     "HINT_AFTER",
     "INVOCATION",
     "IS_WINDOWS",
-    "KEEPER_DIR_NAME",
     "KEEPER_PROJECT_NAME",
     "JOURNAL_MAX_BYTES",
     "JOURNAL_MAX_MESSAGES",
@@ -205,6 +207,7 @@ __all__ = [
     "NO_LISTENER_GRACE",
     "NUL",
     "NoProjectOpen",
+    "PATIENT_PROBE",
     "ProtocolError",
     "RECV_CHUNK",
     "RELOAD_ITEM_MISSING",
