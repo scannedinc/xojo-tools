@@ -79,6 +79,8 @@ So `xojoctl close --save` runs `SaveFile` first and then closes with `prompt=Fal
 
 ## To pick up edits made outside the IDE, reload or close-and-reopen
 
+This section does not apply when Agentic Mode is in effect (Xojo 2026r3 or later with `AgenticMode=True` in the manifest): the IDE then reloads changed files itself. See [Editing and reload](editing-and-reload.md).
+
 Through Xojo 2026r2.1 there is no revert or reload command. `OpenFile` on an already-open project does nothing. This is verified: edit a file on disk, send `OpenFile` again, and the stale diagnostics do not change.
 
 Run `xojoctl reload --discard`, which works on every release: through Xojo 2026r3's Reload Project scripting command where the IDE has it (per its release notes; not yet verified against a shipping 2026r3), and through an atomic close-and-reopen script on older IDEs. The manual pair—`xojoctl close --discard`, then `xojoctl open <path>`—remains equivalent.

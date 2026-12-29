@@ -2,9 +2,25 @@
 
 An agent has two edit paths: the disk (change the text-format project files, then make the IDE reload them) and IDE Script (change code and properties inside the running IDE). This page gives the rules for both, the failure modes, and which path each kind of change requires. Everything here was verified against Xojo 2026r2.1 on macOS, except the 2026r3 reload command, which is written from that release's notes. The script commands are Xojo's own, documented in the `xojo` skill's mirror under `references/documentation/topics/build_automation/ide_scripting/`; read `project_commands.md` there for the full vocabulary.
 
+## First: is Agentic Mode in effect?
+
+Agentic Mode is in effect only when both of these are true:
+
+- The running IDE is Xojo 2026r3 or later. `xojoctl version` reports it.
+- The project's `.xojo_project` manifest has `AgenticMode=True`. An older IDE ignores the key.
+
+When it is in effect, rely on it: edit the files on disk with the project open, and the IDE reloads each changed file itself within a few seconds. Do not run `xojoctl reload --discard` and do not close the project first; neither is needed, and both discard every unsaved change the user has. The editing rules for the mode are in the `xojo` skill's `references/xojo-file-formats/agentic-mode.md`.
+
+The automatic reload can discard unsaved IDE changes too, without a prompt. Verified against Xojo 2026r3.1 on macOS:
+
+- **A changed code file** replaces that item, including unsaved changes to it. Unsaved changes in other items stay.
+- **A changed manifest or Build Automation file** reloads the whole project and discards every unsaved change. Have the user save before you edit either one.
+
+In every other case, including any IDE before 2026r3, follow the rest of this page: the failure modes and the reload recipe below describe an IDE that is not in Agentic Mode.
+
 ## The two silent failure modes
 
-The IDE loads the whole project into memory and never watches the disk. Two mistakes therefore fail without any error:
+Outside Agentic Mode, the IDE loads the whole project into memory and never watches the disk. Two mistakes therefore fail without any error:
 
 1. **Edit without reload.** You edit a file on disk and run or analyze. The IDE uses its stale in-memory copy, and your change appears to have no effect. Nothing reports the staleness.
 2. **Save over disk edits.** You edit a file on disk, then the IDE saves (a `save` command, a build step that saves, or the user pressing Save). The IDE writes its stale in-memory copy over your edit and destroys it. Nothing reports the overwrite.
