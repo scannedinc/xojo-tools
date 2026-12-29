@@ -206,7 +206,7 @@ def safe_docnames(docnames: list[str]) -> list[str]:
     for name in docnames:
         if (name.startswith("/") or "\\" in name
                 or ".." in PurePosixPath(name).parts):
-            print(f"  ignoring unsafe path in inventory: {name!r}", file=sys.stderr)
+            print(f"  ignoring unsafe path: {name!r}", file=sys.stderr)
             continue
         safe.append(name)
     return safe
@@ -852,10 +852,20 @@ def build_inputs(source: Path) -> str:
 
 
 def read_build_state(dest: Path) -> dict:
+    """The last build's record, or {} when it is missing or malformed.
+
+    `files` drives deletion, so entries that are not Markdown paths inside
+    `dest` are dropped.
+    """
     try:
-        return json.loads((dest / BUILD_STATE_NAME).read_text(encoding="utf-8"))
+        state = json.loads((dest / BUILD_STATE_NAME).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
+    if not isinstance(state, dict) or not isinstance(state.get("files"), list):
+        return {}
+    names = [n for n in state["files"] if isinstance(n, str) and n.endswith(".md")]
+    state["files"] = safe_docnames(names)
+    return state
 
 
 def write_build_state(dest: Path, files: set[str], inputs: str = "", include_all: bool = False) -> None:

@@ -235,6 +235,29 @@ class RunBuildPruneGateTests(unittest.TestCase):
             self.write_source(docname)
         self.assertEqual(self.build(), 0)
 
+    def test_a_tampered_state_file_cannot_delete_outside_dest(self):
+        self.build_complete()
+        outside = self.dir / "outside.md"
+        outside.write_text("mine\n", encoding="utf-8")
+        other = self.dest / "notes.txt"
+        other.write_text("mine\n", encoding="utf-8")
+        docs.write_build_state(
+            self.dest, {"../outside.md", "api/../../outside.md", str(outside), "notes.txt"}
+        )
+
+        self.assertEqual(self.build(), 0)
+
+        self.assertTrue(outside.exists())
+        self.assertTrue(other.exists())
+
+    def test_a_malformed_state_file_is_ignored(self):
+        for text in ("[]", "null", '{"files": 3}', '{"files": [1, null]}', "{"):
+            with self.subTest(text):
+                self.build_complete()
+                (self.dest / docs.BUILD_STATE_NAME).write_text(text, encoding="utf-8")
+                self.assertEqual(self.build(), 0)
+                self.assertIn("Done.", self.out.getvalue())
+
     def test_missing_output_is_rebuilt(self):
         self.build_complete()
         for name in ("classes.tsv", "members.tsv", "api/listbox.md"):
