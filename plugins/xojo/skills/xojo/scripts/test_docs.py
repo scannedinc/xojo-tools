@@ -18,6 +18,8 @@ What they pin:
 - an incomplete or interrupted build is never current, even when the
   mirror returns to the state of the last complete build, and it keeps
   the record of earlier pages so a later build can prune them
+- a damaged archive raises ArchiveError, and a sync never touches the
+  download folder of another one that is still running
 - the numeric argument validators reject nan, inf, and finite values
   large enough to overflow settimeout exactly like inf, while keeping
   their zero semantics apart (pos_float rejects 0, nonneg_float takes it)
@@ -27,13 +29,16 @@ Run:  python3 test_docs.py
 import argparse
 import contextlib
 import io
+import os
 import pathlib
 import shutil
+import tarfile
 import tempfile
 import unittest
 import zlib
 from unittest import mock
 
+import archive
 import docs
 from helptext import nonneg_float
 
@@ -308,6 +313,52 @@ class RunBuildPruneGateTests(unittest.TestCase):
 
         self.assertEqual(self.build(), 0)
         self.assertIn("Done.", self.out.getvalue())
+
+
+class ArchiveDownloadTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir)
+
+    def test_a_damaged_archive_is_an_archive_error(self):
+        good = self.dir / "good.tgz"
+        with tarfile.open(good, "w:gz") as tar:
+            member = tarfile.TarInfo("_sources/api/listbox.rst.txt")
+            member.size = 200_000
+            tar.addfile(member, io.BytesIO(os.urandom(member.size)))
+        data = good.read_bytes()
+        for name, content in (("cut", data[: len(data) // 2]), ("page", b"<html>error</html>"), ("empty", b"")):
+            with self.subTest(name):
+                path = self.dir / name
+                path.write_bytes(content)
+                with self.assertRaises(archive.ArchiveError):
+                    archive.extract(path, self.dir / "staged", "https://example.com")
+
+    def test_sync_leaves_another_running_download_alone(self):
+        root = self.dir / "mirror"
+        root.mkdir()
+        running = self.dir / "mirror.1.download"
+        dead = [self.dir / "mirror.2.download", self.dir / "mirror.download"]
+        for folder in (running, *dead):
+            folder.mkdir()
+        for folder in dead:
+            os.utime(folder, (1, 1))
+        used = []
+
+        def fake_download(session, release, dest, **kw):
+            used.append(dest.parent)
+            self.assertTrue(dest.parent.is_dir())
+            return None
+
+        args = argparse.Namespace(force_archive=False, archive_release=None, timeout=1.0)
+        with mock.patch.object(archive, "find_newest", return_value=archive.Release(2026, 4)), \
+                mock.patch.object(archive, "download", side_effect=fake_download), \
+                contextlib.redirect_stdout(io.StringIO()):
+            docs.import_archive(mock.Mock(), root, docs.Manifest(root / docs.MANIFEST_NAME), args)
+        self.assertTrue(running.is_dir())
+        self.assertNotIn(running, used)
+        for folder in (*dead, *used):
+            self.assertFalse(folder.exists(), folder)
 
 
 class ValidatorTests(unittest.TestCase):

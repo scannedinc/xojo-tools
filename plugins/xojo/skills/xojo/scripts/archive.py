@@ -19,6 +19,7 @@ import re
 import shutil
 import tarfile
 import time
+import zlib
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from urllib.parse import quote, unquote
@@ -257,6 +258,13 @@ def extract(tgz: Path, staged: Path, base_url: str) -> dict[str, tuple[str, str]
     would quietly record "now" for every page, every conditional request would
     answer 200, and the whole mirror would re-download with nothing logged.
     """
+    try:
+        return _extract(tgz, staged, base_url)
+    except (tarfile.TarError, zlib.error, EOFError) as exc:
+        raise ArchiveError(f"{tgz.name} is damaged: {exc}") from exc
+
+
+def _extract(tgz: Path, staged: Path, base_url: str) -> dict[str, tuple[str, str]]:
     staged.mkdir(parents=True, exist_ok=True)
     seeded: dict[str, tuple[str, str]] = {}
 

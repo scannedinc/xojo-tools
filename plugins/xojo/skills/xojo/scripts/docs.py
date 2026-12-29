@@ -252,7 +252,7 @@ class Manifest:
         if not self.dirty:
             return
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(self.path.suffix + ".part")
+        tmp = self.path.with_name(f"{self.path.name}.{os.getpid()}.part")
         with tmp.open("w", encoding="utf-8") as handle:
             handle.write("\t".join(MANIFEST_HEADER) + "\n")
             for key in sorted(self.entries):
@@ -397,7 +397,7 @@ class Downloader:
         # Write to a sibling .part and rename, so an interrupted transfer never
         # leaves a truncated file that the manifest claims is current.
         local.parent.mkdir(parents=True, exist_ok=True)
-        tmp = local.with_name(local.name + ".part")
+        tmp = local.with_name(f"{local.name}.{os.getpid()}.part")
         try:
             with tmp.open("wb") as handle:
                 for chunk in response.iter_content(chunk_size=65536):
@@ -503,8 +503,11 @@ def import_archive(
 
     print(f"Archive {newest}")
 
-    work = root.with_name(root.name + ".download")
-    shutil.rmtree(work, ignore_errors=True)
+    # Named by process, so two syncs never share a download folder.
+    for left in root.parent.glob(root.name + ".*download"):
+        if left.stat().st_mtime < time.time() - 86400:  # from a killed sync
+            shutil.rmtree(left, ignore_errors=True)
+    work = root.with_name(f"{root.name}.{os.getpid()}.download")
     staged = work / "staged"
     tgz = work / newest.filename
     work.mkdir(parents=True, exist_ok=True)
