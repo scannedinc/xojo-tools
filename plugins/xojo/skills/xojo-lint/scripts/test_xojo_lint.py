@@ -643,7 +643,6 @@ class XojoLintTests(unittest.TestCase):
                 )
 
 
-@unittest.skipUnless(shutil.which("git"), "git is required for hook tests")
 def method(declaration: str) -> str:
     closer = "End " + ("Function" if "Function " in declaration else "Sub")
     return (
@@ -889,6 +888,13 @@ class LayoutTests(unittest.TestCase):
         self.assert_untouched(wanted)
         found = code_class([method("Sub Run()")], [note("License"), note("history"), note("About")])
         self.assertEqual(self.layout(found), (wanted, ["XJT103", "XJT103"]))
+
+    def test_an_escaped_comma_in_a_note_name_sorts_as_a_comma(self) -> None:
+        names = ["Read me", r"Read\x2C me", "Read1", r"Setup\x2C Linux", r"Setup\x2C Mac"]
+        wanted = code_class([note(name) for name in names])
+        self.assert_untouched(wanted)
+        found = code_class([note(name) for name in reversed(names)])
+        self.assertEqual(self.layout(found)[0], wanted)
 
     def test_every_named_kind_sorts_within_its_own_section(self) -> None:
         def tagged(kind: str, name: str) -> str:
@@ -1393,6 +1399,7 @@ class LayoutTests(unittest.TestCase):
         self.assertGreater(checked, 20)
 
 
+@unittest.skipUnless(shutil.which("git"), "git is required for hook tests")
 class PreCommitHookTests(unittest.TestCase):
     """The sample hook lints staged content, not the working tree."""
 

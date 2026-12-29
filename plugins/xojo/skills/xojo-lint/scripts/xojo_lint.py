@@ -312,6 +312,7 @@ MERGE_MARKER_RE = re.compile(r"^(?:<{7}|={7}|>{7})(?:\s|$)")
 PROPERTY_LINE_RE = re.compile(r"^[ \t]*(?P<key>[A-Za-z_][A-Za-z0-9_]*)[ \t]*=")
 BAND_BEGIN_RE = re.compile(r"^[ \t]*Begin[ \t]{2,}\S")
 METADATA_NAME_RE = re.compile(r",\s*Name\s*=\s*(?P<name>[^,]*?)\s*(?:,|$)")
+NAME_ESCAPE_RE = re.compile(r"\\x([0-9A-Fa-f]{2})")
 ATTRIBUTES_RE = re.compile(r"^\s*Attributes\s*\(", re.I)
 DECLARATION_WORDS = r"(?:(?:Public|Private|Protected|Global|Shared|Static|Soft|Declare|Delegate)\s+)*"
 PROCEDURE_RE = re.compile(
@@ -1279,8 +1280,11 @@ class Item:
 
 
 def order_key(name: str) -> str:
-    """Case-insensitive, with an underscore after every letter."""
-    return name.upper()
+    """Case-insensitive, with an underscore after every letter.
+
+    The IDE writes a comma in a note name as `\\x2C`; compare the character.
+    """
+    return NAME_ESCAPE_RE.sub(lambda m: chr(int(m.group(1), 16)), name).upper()
 
 
 def build_regions(bodies: Sequence[str]) -> Region | None:
