@@ -23,7 +23,7 @@ python3 scripts/mbsdocs.py build    # convert it                  -> references/
 
 Monkeybread Software publishes the documentation of each release as one zip file in a plain directory listing. `sync` reads that listing, picks the archive with the largest release number, and downloads it only when it is newer than the one on disk. The documentation of a release does not change after it ships, so there is nothing to revalidate: a repeat `sync` is one small request, and it records the time of the check in `assets/monkeybreadsoftware.de/sync-state.json`, which is what the weekly check reads. A new release replaces the previous archive. When a downloaded archive turns out to be unusable, `sync` deletes it, keeps the previous archive, and still records the check, so the weekly gate waits a week before downloading it again; with no previous archive, nothing is recorded and the next run retries.
 
-`build` reads the pages straight out of the zip and writes the Markdown and the indexes. It runs locally and takes under a minute. A repeat `build` does nothing until a new archive arrives or the converter changes. The output is about a hundred megabytes; `--no-examples` leaves out the example project listings, which are the largest part after the class pages.
+`build` reads the pages straight out of the zip and writes the Markdown and the indexes. It runs locally and takes under a minute. A repeat `build` does nothing until the archive or the converter changes; `references/documentation/build-state.json` records what the last build read and which pages it wrote. If one of those pages or an index is missing, `build` runs again. The output is about a hundred megabytes; `--no-examples` leaves out the example project listings, which are the largest part after the class pages.
 
 The scripts use only the Python standard library and run on Python 3.9 or later.
 
@@ -42,7 +42,7 @@ Exit codes: `0` current, `1` the listing or the download failed, `130` interrupt
 
 | Flag | Meaning |
 | --- | --- |
-| `PATH` (positional) | Where to write. Default: `references/documentation/`. `build` owns the `classes/`, `controls/`, `modules/`, `interfaces/`, `globals/`, `faq/`, `examples/`, `topics/`, and `plugins/` folders under it and deletes any Markdown there that it did not write |
+| `PATH` (positional) | Where to write. Default: `references/documentation/`. `build` deletes only pages that an earlier `build` wrote there |
 | `--source PATH` | The folder holding the archive. Default: `assets/monkeybreadsoftware.de/` |
 | `--force` | Rebuild even when the output is already current |
 | `--no-examples` | Leave out the example project listings |

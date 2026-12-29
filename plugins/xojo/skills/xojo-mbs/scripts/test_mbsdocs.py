@@ -16,8 +16,12 @@ What they pin:
 - a failed download leaves no .part file behind, and a disk error is
   reported rather than raised
 - a full build of a small synthetic archive writes every page family, the
-  indexes, and the build state, and a repeat build is a no-op; prune only
-  removes generated pages in the build's own folders
+  indexes, and the build state, and a repeat build is a no-op until the
+  archive changes, an output file goes missing, or --force is given
+- prune deletes only pages an earlier build recorded, compares names
+  casefolded, and ignores a malformed or tampered build-state.json
+- an interrupted build is never current, and keeps the record of earlier
+  pages so a later build can prune them
 - a class page whose only "ItemTitle" is inside a member name stays a
   class page, and constant rows cite the page they were read from
 
@@ -28,6 +32,7 @@ import contextlib
 import io
 import json
 import multiprocessing
+import os
 import pathlib
 import re
 import shutil
@@ -669,28 +674,94 @@ class BuildTests(unittest.TestCase):
         self.assertIn("Done.", out)
         self.assertTrue((self.dest / "examples.tsv").exists())
 
-    def test_stale_pages_are_pruned(self):
-        self.build()
-        stale = self.dest / "classes" / "gonembs.md"
-        stale.write_text("old", encoding="utf-8")
-        keep = self.dest / "notes.txt"
-        keep.write_text("mine", encoding="utf-8")
-        code, out = self.build(force=True)
-        self.assertFalse(stale.exists())
-        self.assertTrue(keep.exists())
-        self.assertIn("1 stale files pruned", out)
+    def seed_stale(self, relative="classes/gonembs.md"):
+        """A page an earlier build recorded and the archive no longer yields."""
+        path = self.dest / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("old", encoding="utf-8")
+        state = self.state()
+        state["files"].append(relative)
+        (self.dest / mbsdocs.BUILD_STATE_NAME).write_text(json.dumps(state), encoding="utf-8")
+        return path
 
-    def test_prune_stays_inside_the_build_folders(self):
+    def state(self):
+        return json.loads(self.read(mbsdocs.BUILD_STATE_NAME))
+
+    def test_changed_archive_or_missing_output_is_rebuilt(self):
         self.build()
-        mine = self.dest / "notes" / "mine.md"
-        mine.parent.mkdir()
-        mine.write_text("mine", encoding="utf-8")
-        top = self.dest / "mine.md"
-        top.write_text("mine", encoding="utf-8")
+        os.utime(next(self.assets.glob("*.zip")), (1, 1))
+        self.assertIn("Done.", self.build()[1])
+        for name in (*mbsdocs.INDEXES, mbsdocs.EXAMPLES_INDEX, "classes/abaccountmbs.members.md"):
+            with self.subTest(name):
+                (self.dest / name).unlink()
+                self.assertIn("Done.", self.build()[1])
+                self.assertTrue((self.dest / name).is_file())
+        self.assertIn("nothing to do", self.build()[1])
+
+    def test_state_lists_exactly_the_pages_written(self):
+        for jobs in (1, 2):
+            with self.subTest(jobs=jobs):
+                self.build(jobs=jobs, force=True)
+                pages = sorted(p.relative_to(self.dest).as_posix() for p in self.dest.rglob("*.md"))
+                self.assertEqual(self.state()["files"], pages)
+
+    def test_only_recorded_pages_are_pruned(self):
+        self.build()
+        stale = self.seed_stale()
+        nested = self.seed_stale("old/deep/gonembs.md")
+        mine = [self.dest / name for name in ("mine.md", "classes/mine.md", "notes/mine.md", "notes.txt")]
+        for path in mine:
+            path.parent.mkdir(exist_ok=True)
+            path.write_text("mine", encoding="utf-8")
         code, out = self.build(force=True)
-        self.assertTrue(mine.exists())
-        self.assertTrue(top.exists())
+        self.assertIn("2 stale files pruned", out)
+        self.assertFalse(stale.exists())
+        self.assertFalse(nested.exists())
+        self.assertFalse((self.dest / "old").exists())
+        for path in mine:
+            self.assertTrue(path.exists(), path)
+
+    def test_prune_compares_names_casefolded(self):
+        page = self.dest / "classes" / "FooMBS.md"
+        page.parent.mkdir(parents=True)
+        page.write_text("current", encoding="utf-8")
+        self.assertEqual(mbsdocs.prune_stale(self.dest, {"classes/FooMBS.md"}, {"classes/foombs.md"}), 0)
+        self.assertTrue(page.exists())
+
+    def test_a_tampered_state_file_cannot_delete_outside_dest(self):
+        self.build()
+        outside = self.dir / "outside.md"
+        outside.write_text("mine", encoding="utf-8")
+        for name in ("../outside.md", "classes/../../outside.md", str(outside), "classes.tsv"):
+            state = self.state()
+            state["files"].append(name)
+            (self.dest / mbsdocs.BUILD_STATE_NAME).write_text(json.dumps(state), encoding="utf-8")
+        code, out = self.build(force=True)
+        self.assertEqual(code, 0, out)
         self.assertNotIn("pruned", out)
+        self.assertTrue(outside.exists())
+
+    def test_a_malformed_state_file_is_ignored(self):
+        self.build()
+        for text in ("[]", "null", '{"files": 3}', '{"files": [1, null]}', "{"):
+            with self.subTest(text):
+                (self.dest / mbsdocs.BUILD_STATE_NAME).write_text(text, encoding="utf-8")
+                code, out = self.build()
+                self.assertEqual(code, 0, out)
+                self.assertIn("Done.", out)
+
+    def test_an_interrupted_build_is_not_current(self):
+        self.build()
+        stale = self.seed_stale()
+        with mock.patch.object(mbsdocs.Build, "write_indexes", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.build(force=True)
+        self.assertEqual(self.state()["inputs"], "")
+        self.assertTrue(stale.exists())
+
+        code, out = self.build()
+        self.assertIn("Done.", out)
+        self.assertFalse(stale.exists())
 
     def test_class_named_member_stays_a_class(self):
         self.build()
@@ -729,7 +800,7 @@ class BuildTests(unittest.TestCase):
         code, out = self.build()
         self.assertEqual(code, 1)
         self.assertIn("yielded no class pages", out)
-        self.assertFalse((self.dest / mbsdocs.BUILD_STATE_NAME).exists())
+        self.assertFalse(self.dest.exists())
 
     def test_template_drift_is_reported(self):
         # Neither the badge word, the notice sentence, nor the pink style survives.

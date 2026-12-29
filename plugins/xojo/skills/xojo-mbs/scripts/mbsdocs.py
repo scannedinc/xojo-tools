@@ -16,6 +16,7 @@ out of the zip.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import multiprocessing
 import os
@@ -75,8 +76,6 @@ DEFAULT_ASSETS = SKILL_DIR / "assets" / "monkeybreadsoftware.de"
 DEFAULT_REFERENCES = SKILL_DIR / "references" / "documentation"
 SYNC_STATE_NAME = "sync-state.json"
 BUILD_STATE_NAME = "build-state.json"
-# Bump when the conversion changes, so an existing build is redone.
-CONVERTER_VERSION = 4
 USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0 Safari/605.1.15"
 )
@@ -89,8 +88,8 @@ RELEASE_NOTES = "Release Notes.html"
 MIN_PAGES = 1000
 # Names that look like member pages: <topic>-<class>-<kind>[-<part>].
 MEMBER_PAGE = re.compile(r"^[^-]+-[^-]+-(?:property|method|event|delegate|const|constgroup|shared\w*)(?:-\w+)?$")
-# The folders build writes under dest; prune_stale never looks outside them.
-OUTPUT_DIRS = (*FAMILY_DIR.values(), "globals", "faq", "examples", "topics", "plugins")
+INDEXES = ("classes.tsv", "members.tsv", "topics.tsv", "plugins.tsv", "faq.tsv")
+EXAMPLES_INDEX = "examples.tsv"
 
 DOCS_PROG = "python3 scripts/mbsdocs.py"
 DOCS_COLOR_ENV = COLOR_ENV
@@ -230,13 +229,6 @@ def archive_problem(path: Path) -> str:
 def archive_is_usable(path: Path) -> bool:
     """A complete zip that holds the HTML documentation folder."""
     return not archive_problem(path)
-
-
-def read_json(path: Path) -> dict:
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
 
 
 def write_sync_state(root: Path, number: int, filename: str, rejected: str = "") -> None:
@@ -446,23 +438,72 @@ def tsv(path: Path, header: tuple[str, ...], rows: list[tuple[str, ...]]) -> Non
     write_if_changed(path, text)
 
 
-def prune_stale(dest: Path, expected: set[Path]) -> int:
-    """Delete the Markdown in the build's own folders that this build did not write."""
-    folded = {str(p).casefold() for p in expected}
+def build_inputs(zip_path: Path) -> str:
+    """A digest of the archive's identity and the converter's own sources."""
+    stat = zip_path.stat()
+    digest = hashlib.sha256(f"{zip_path.name}\0{stat.st_size}\0{stat.st_mtime_ns}\n".encode("utf-8"))
+    for path in sorted(SCRIPT_DIR.glob("*.py")):
+        if not path.name.startswith("test_"):
+            digest.update(path.name.encode("utf-8"))
+            digest.update(path.read_bytes())
+    return digest.hexdigest()
+
+
+def read_build_state(dest: Path) -> dict:
+    """The last build's record, or {} when it is missing or malformed.
+
+    `files` drives deletion, so entries that are not Markdown paths inside
+    `dest` are dropped.
+    """
+    try:
+        state = json.loads((dest / BUILD_STATE_NAME).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(state, dict) or not isinstance(state.get("files"), list):
+        return {}
+    state["files"] = [
+        n for n in state["files"]
+        if isinstance(n, str) and n.endswith(".md") and not unsafe_name(n)
+    ]
+    return state
+
+
+def write_build_state(dest: Path, files: set[str], release: int, examples: bool, inputs: str = "") -> None:
+    """Record the pages `build` owns, and what they were built from.
+
+    Empty `inputs` marks an unfinished build, which never counts as current.
+    """
+    state = {
+        "release": release,
+        "version": version_label(release),
+        "examples": examples,
+        "inputs": inputs,
+        "built": utc_now(),
+        "files": sorted(files),
+    }
+    dest.mkdir(parents=True, exist_ok=True)
+    (dest / BUILD_STATE_NAME).write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+
+
+def prune_stale(dest: Path, previous: set[str], expected: set[str]) -> int:
+    """Delete pages an earlier build wrote and the current one did not.
+
+    Both sets hold paths relative to `dest`, compared casefolded: on a
+    case-insensitive filesystem an exact comparison would delete a page
+    whose name changed only in case.
+    """
+    folded = {name.casefold() for name in expected}
     pruned = 0
-    folders = [dest / name for name in OUTPUT_DIRS if (dest / name).is_dir()]
-    for folder in folders:
-        for path in folder.rglob("*.md"):
-            if path.is_file() and str(path).casefold() not in folded:
-                path.unlink()
-                pruned += 1
-    if pruned:
-        for folder in sorted((p for top in folders for p in top.rglob("*") if p.is_dir()), reverse=True):
-            if not any(folder.iterdir()):
-                folder.rmdir()
-        for folder in folders:
-            if not any(folder.iterdir()):
-                folder.rmdir()
+    for name in sorted(previous):
+        path = dest / name
+        if name.casefold() in folded or not path.is_file():
+            continue
+        path.unlink()
+        pruned += 1
+        folder = path.parent
+        while folder != dest and not any(folder.iterdir()):
+            folder.rmdir()
+            folder = folder.parent
     return pruned
 
 
@@ -545,7 +586,7 @@ class Build:
         self.faq_rows: list[tuple[str, ...]] = []
         self.example_rows: list[tuple[str, ...]] = []
         self.blocks: dict[str, list[Item]] = {}          # global and FAQ pages
-        self.expected: set[Path] = set()
+        self.expected: set[str] = set()     # pages written, relative to dest
         self.written = 0
         self.missing_blocks = 0
         self.empty_pages = 0
@@ -708,7 +749,7 @@ class Build:
         for key, sample in taken["samples"].items():
             renderer.resolver.samples.setdefault(key, sample)
         for out, changed in taken["files"]:
-            self.expected.add(self.dest / out)
+            self.expected.add(out)
             self.written += changed
 
     def convert_class(self, page: ClassPage) -> None:
@@ -1119,16 +1160,21 @@ class Build:
 
     # -- output ---------------------------------------------------------------
 
+    def planned(self) -> set[str]:
+        """Every page the conversion may write, known once scan() has run."""
+        files = {*self.pages.values(), "release-notes.md"}
+        files |= {self.pages[base][: -len(".md")] + ".members.md" for base in self.classes}
+        return files
+
     def public_url(self, base: str) -> str:
         return f"{SITE_URL}{base}.shtml"
 
     def write(self, out: str, text: str) -> None:
-        path = self.dest / out
-        changed = write_if_changed(path, text)
+        changed = write_if_changed(self.dest / out, text)
         if self.capturing:
             self.files.append((out, changed))
             return
-        self.expected.add(path)
+        self.expected.add(out)
         self.written += changed
 
     def write_indexes(self) -> None:
@@ -1150,9 +1196,9 @@ class Build:
         tsv(self.dest / "plugins.tsv", ("name", "platforms", "parts", "path", "source"), sorted(self.plugin_rows))
         tsv(self.dest / "faq.tsv", ("question", "section", "path", "source"), sorted(self.faq_rows))
         if self.with_examples:
-            tsv(self.dest / "examples.tsv", ("name", "plugins", "modified", "path", "source"), sorted(self.example_rows))
+            tsv(self.dest / EXAMPLES_INDEX, ("name", "plugins", "modified", "path", "source"), sorted(self.example_rows))
         else:
-            (self.dest / "examples.tsv").unlink(missing_ok=True)
+            (self.dest / EXAMPLES_INDEX).unlink(missing_ok=True)
 
 
 def strip_name(rendered: str, name: str) -> str:
@@ -1186,17 +1232,6 @@ def _convert_job(job: tuple[str, str]) -> dict:
     return _WORKER._take()
 
 
-def write_build_state(dest: Path, release: int, examples: bool) -> None:
-    state = {
-        "release": release,
-        "version": version_label(release),
-        "converter": CONVERTER_VERSION,
-        "examples": examples,
-        "built": utc_now(),
-    }
-    (dest / BUILD_STATE_NAME).write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
-
-
 def run_build(args: argparse.Namespace) -> int:
     source = Path(args.source).expanduser()
     dest = Path(args.dest).expanduser()
@@ -1206,13 +1241,15 @@ def run_build(args: argparse.Namespace) -> int:
         return 1
     number, zip_path = newest
     examples = not args.no_examples
-    state = read_json(dest / BUILD_STATE_NAME)
+    inputs = build_inputs(zip_path)
+    state = read_build_state(dest)
+    previous = set(state.get("files", ()))
+    indexes = (*INDEXES, EXAMPLES_INDEX) if examples else INDEXES
     if (
         not args.force
-        and state.get("release") == number
-        and state.get("converter") == CONVERTER_VERSION
+        and state.get("inputs") == inputs
         and state.get("examples") == examples
-        and (dest / "classes.tsv").is_file()
+        and all((dest / name).is_file() for name in (*indexes, *previous))
     ):
         print(f"references/ already holds version {version_label(number)}; nothing to do (use --force to rebuild).")
         return 0
@@ -1230,6 +1267,12 @@ def run_build(args: argparse.Namespace) -> int:
             f"{len(build.globals) + len(build.unowned)} global pages, {len(build.faqs)} FAQ pages, "
             f"{len(build.examples)} examples"
         )
+        if not build.classes:
+            print(f"{zip_path.name} yielded no class pages; the page layout may have changed. Nothing was written.", file=sys.stderr)
+            return 1
+        # Until this build completes, the output is not current, and both the
+        # old and the new pages are `build`'s to prune later.
+        write_build_state(dest, previous | build.planned(), number, examples)
         build.convert_classes()
         build.convert_globals()
         build.convert_faqs()
@@ -1242,11 +1285,8 @@ def run_build(args: argparse.Namespace) -> int:
     finally:
         archive.close()
 
-    if not build.classes:
-        print(f"{zip_path.name} yielded no class pages; the page layout may have changed. Nothing was pruned or recorded.", file=sys.stderr)
-        return 1
-    pruned = prune_stale(dest, build.expected)
-    write_build_state(dest, number, examples)
+    pruned = prune_stale(dest, previous, build.expected)
+    write_build_state(dest, build.expected, number, examples, inputs)
     print(f"\nDone. {len(build.class_rows)} classes, {len(build.member_rows)} members.")
     print(f"  {build.written} files written or updated")
     if build.missing_blocks:
@@ -1342,11 +1382,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     build.add_argument(
         "dest", nargs="?", default=DEFAULT_REFERENCES, metavar="PATH",
-        help=(
-            "where to write the output (default: references/documentation/); "
-            "build owns the %s folders under it and deletes any Markdown there it did not write"
-            % ", ".join(OUTPUT_DIRS)
-        ),
+        help="where to write the output (default: references/documentation/)",
     )
     build.add_argument(
         "--source", default=DEFAULT_ASSETS, metavar="PATH",

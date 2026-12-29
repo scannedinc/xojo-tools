@@ -51,10 +51,11 @@ The documentation is generated, not committed, so a fresh install has no `refere
 
 ```sh
 (find assets/monkeybreadsoftware.de/sync-state.json -mtime -7 2>/dev/null | grep -q . \
-  || python3 scripts/mbsdocs.py sync); python3 scripts/mbsdocs.py build
+  || python3 scripts/mbsdocs.py sync); synced=$?
+python3 scripts/mbsdocs.py build && (exit $synced)
 ```
 
-The `find` test passes when the last check is less than a week old, and then `sync` is skipped. A check counts when the newest archive is on disk, and also when a newer one was downloaded but unusable while an older archive still serves; a fresh install with no archive retries on every run. Otherwise `sync` reads the publisher's download listing and downloads the newest documentation archive only when it is newer than the one on disk. `build` always runs: it converts the archive, or does nothing when the output is already current, so an interrupted or failed build is finished on the next run. If the network is unavailable and `references/documentation/` exists, continue with the local copy and tell the user it may be stale. `references/documentation/build-state.json` records which plugin version the copy describes.
+The `find` test passes when the last check is less than a week old, and then `sync` is skipped. A check counts when the newest archive is on disk, and also when a newer one was downloaded but unusable while an older archive still serves; a fresh install with no archive retries on every run. Otherwise `sync` reads the publisher's download listing and downloads the newest documentation archive only when it is newer than the one on disk. `build` always runs: it converts the archive, or does nothing when the output is already current, so an interrupted or failed build is finished on the next run. The command fails when either step fails. If the network is unavailable and `references/documentation/` exists, continue with the local copy and tell the user it may be stale. `references/documentation/build-state.json` records which plugin version the copy describes.
 
 ## Start here
 
@@ -161,7 +162,7 @@ topic-dynapdf.html                     → https://www.monkeybreadsoftware.net/t
   ```
 
   Never write a serial, a licensee name, or a plain `RegisterMBSPlugin` call into a project: the registration scheme is the user's to implement.
-- **Follow the Xojo code style from the `xojo` skill.** That skill covers Xojo itself and the project file formats; this one covers only the plugins.
+- **Follow the `xojo` skill for code style and for editing project files.** That skill covers Xojo itself and the project file formats, including the position a new item must take in its file and how an open IDE picks up a disk edit; this one covers only the plugins. The `RegisterMBSPlugins` method above goes at its sorted position too.
 
 ## Scope
 
