@@ -19,8 +19,8 @@ If a file does not color after the relaunch, check the language popup in the win
 - **Preprocessor** — the compiler directives `#If`, `#ElseIf`, `#Else`, `#EndIf` and `#Pragma`, and the `#tag` region markers of the project text format.
 - **Predefined names** — the global functions, the compiler constants such as `TargetMacOS`, and every class, module, interface and enumeration in the current documentation. A dotted name such as `System.DeviceData` colors as its first word.
 - **Comments** — `//` and `'` to the end of the line, and `Rem` when it starts a statement.
-- **Strings** — double-quoted, with the doubled quote `""` as the only escape. A string that is missing its closing quote ends at the end of the line.
-- **Numbers** — decimals with an optional exponent, and the `&h`, `&b`, `&o`, `&c` and `&u` literals.
+- **Strings** — double-quoted, with the doubled quote `""` as the only escape in source. The `\"` strings of `#tag` lines follow their own backslash escapes, and the base64 `SaveInfo` data of an image colors as a string. A string that is missing its closing quote ends at the end of the line.
+- **Numbers** — decimals with an optional exponent, with or without a leading zero, and the `&h`, `&b`, `&o`, `&c` and `&u` literals.
 
 Deprecated API is not in the lists on purpose. A name that stays uncolored is a hint that the documentation no longer lists it, which is easy to see in a project that still uses the API that Xojo calls "pre-API 2.0".
 

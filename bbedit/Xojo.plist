@@ -880,7 +880,9 @@
 ]]></string>
 		<key>String Pattern</key>
 		<string><![CDATA[(?x:
-    "(?:""|[^"\r\n])*(?:"|$)
+    \\"(?:\\.|[^"\\\r\n]++)*+(?:"|$)                  |
+    "(?:""|[^"\r\n]++)*(?:"|$)                        |
+    ^[ \t]*SaveInfo[ \t]*=[ \t]*[A-Za-z0-9+/=]+[ \t]*$
 )
 ]]></string>
 		<key>Number Pattern</key>
@@ -892,7 +894,7 @@
         &o[0-7]+                        |   (?# octal)
         &c[0-9a-f]{6}(?:[0-9a-f]{2})?   |   (?# color, with optional alpha)
         &u[0-9a-f]+                     |   (?# Unicode code point)
-        \d+(?:\.\d+)?(?:e[-+]?\d+)?         (?# decimal, with optional exponent)
+        (?:\d+(?:\.\d+)?|\.\d+)(?:e[-+]?\d+)?   (?# decimal, with optional exponent)
     )
     \b
 )
@@ -939,8 +941,9 @@
             (?:(?:Public|Protected|Private|Global|Shared|Attributes[ \t]*\((?:"(?:""|[^"\r\n])*"|[^)"\r\n])*\))[ \t]+)*
             (?P<body>Sub|Function)
         )
-        [ \t]+"?
-        (?P<function_name>[A-Za-z_][A-Za-z0-9_]*)
+        [ \t]+(?(note)|"?)
+        (?# The name of a note is free text, any other name an identifier)
+        (?P<function_name>(?(note)[^,\r\n]*[^,\s]|[A-Za-z_][A-Za-z0-9_]*))
         .*
         (?:
             (?s:.*?)

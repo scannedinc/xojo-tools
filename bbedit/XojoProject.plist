@@ -212,7 +212,7 @@
         &o[0-7]+                        |   (?# octal)
         &c[0-9a-f]{6}(?:[0-9a-f]{2})?   |   (?# color, with optional alpha)
         &u[0-9a-f]+                     |   (?# Unicode code point)
-        \d+(?:\.\d+)?(?:e[-+]?\d+)?         (?# decimal, with optional exponent)
+        (?:\d+(?:\.\d+)?|\.\d+)(?:e[-+]?\d+)?   (?# decimal, with optional exponent)
     )
     \b
 )

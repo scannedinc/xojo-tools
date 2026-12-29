@@ -208,11 +208,14 @@ COMMENT_PATTERN = r"""
 )
 """
 
-# Xojo strings have no escape character: a quote inside a string is doubled.
-# An unterminated string ends at the end of the line.
+# Xojo source doubles a quote inside a string. Tag metadata opens a string with
+# \" and escapes with backslashes. An unterminated string ends with its line.
+# The base64 of an image's SaveInfo counts as a string: it may hold "//".
 STRING_PATTERN = r"""
 (?x:
-    "(?:""|[^"\r\n])*(?:"|$)
+    \\"(?:\\.|[^"\\\r\n]++)*+(?:"|$)                  |
+    "(?:""|[^"\r\n]++)*(?:"|$)                        |
+    ^[ \t]*SaveInfo[ \t]*=[ \t]*[A-Za-z0-9+/=]+[ \t]*$
 )
 """
 
@@ -227,7 +230,7 @@ NUMBER_PATTERN = r"""
         &o[0-7]+                        |   (?# octal)
         &c[0-9a-f]{6}(?:[0-9a-f]{2})?   |   (?# color, with optional alpha)
         &u[0-9a-f]+                     |   (?# Unicode code point)
-        \d+(?:\.\d+)?(?:e[-+]?\d+)?         (?# decimal, with optional exponent)
+        (?:\d+(?:\.\d+)?|\.\d+)(?:e[-+]?\d+)?   (?# decimal, with optional exponent)
     )
     \b
 )
@@ -280,8 +283,9 @@ FUNCTION_PATTERN = r"""
             (?:(?:Public|Protected|Private|Global|Shared|@ATTRIBUTES@)[ \t]+)*
             (?P<body>Sub|Function)
         )
-        [ \t]+"?
-        (?P<function_name>[A-Za-z_][A-Za-z0-9_]*)
+        [ \t]+(?(note)|"?)
+        (?# The name of a note is free text, any other name an identifier)
+        (?P<function_name>(?(note)[^,\r\n]*[^,\s]|[A-Za-z_][A-Za-z0-9_]*))
         .*
         (?:
             (?s:.*?)
