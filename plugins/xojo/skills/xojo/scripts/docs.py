@@ -699,9 +699,11 @@ def is_excluded(docname: str, prefixes: tuple[str, ...]) -> bool:
 
 def write_if_changed(path: Path, text: str) -> bool:
     path.parent.mkdir(parents=True, exist_ok=True)
-    if path.exists() and path.read_text(encoding="utf-8") == text:
+    data = text.encode("utf-8")
+    # Bytes, because a file an interrupted build cut short may not decode.
+    if path.exists() and path.read_bytes() == data:
         return False
-    path.write_text(text, encoding="utf-8")
+    path.write_bytes(data)
     return True
 
 

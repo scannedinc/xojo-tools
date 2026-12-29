@@ -25,6 +25,7 @@ import re
 import sys
 import time
 import zipfile
+import zlib
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -222,6 +223,8 @@ def archive_problem(path: Path) -> str:
             if pages < MIN_PAGES:
                 return f"only {pages} pages in its largest folder; a release has thousands"
             return "" if zf.testzip() is None else "a damaged entry"
+    except (zlib.error, EOFError):
+        return "a damaged entry"
     except (zipfile.BadZipFile, OSError) as exc:
         return f"not a zip file ({exc})"
 
@@ -260,9 +263,9 @@ def fetch_listing(session: Session, timeout: float) -> str:
 
 
 def download_archive(session: Session, url: str, target: Path, timeout: float) -> None:
-    """Download to a .part file and rename, so a truncated file never counts."""
-    tmp = target.with_name(target.name + ".part")
+    """Download to `target`, and leave no file behind on failure."""
     last: Exception | None = None
+    complete = False
     try:
         for attempt in range(1, DOWNLOAD_RETRIES + 2):
             try:
@@ -274,14 +277,14 @@ def download_archive(session: Session, url: str, target: Path, timeout: float) -
                         raise RequestError(f"HTTP {response.status_code}")
                     total = int(response.headers.get("Content-Length") or 0)
                     received = 0
-                    with Progress("Downloading", total) as bar, tmp.open("wb") as handle:
+                    with Progress("Downloading", total) as bar, target.open("wb") as handle:
                         for chunk in response.iter_content(chunk_size=65536):
                             handle.write(chunk)
                             received += len(chunk)
                             bar.update(received, megabytes(received, total))
                     if total and received != total:
                         raise RequestError(f"short read: {received} of {total} bytes")
-                os.replace(tmp, target)
+                complete = True
                 return
             except RequestError as exc:
                 last = exc
@@ -292,9 +295,8 @@ def download_archive(session: Session, url: str, target: Path, timeout: float) -
                     time.sleep(2.0 ** (attempt - 1))
         raise RequestError(str(last) if last else "download failed")
     finally:
-        # Whatever ended the download (an error, a disk problem, Ctrl-C),
-        # a partial file never survives it.
-        tmp.unlink(missing_ok=True)
+        if not complete:
+            target.unlink(missing_ok=True)
 
 
 def run_sync(args: argparse.Namespace) -> int:
@@ -325,6 +327,11 @@ def run_sync(args: argparse.Namespace) -> int:
     print(f"Newest release: {version_label(number)} ({filename})")
 
     target = root / filename
+    # Named by process, so two syncs never write to one file.
+    part = root / f"{filename}.{os.getpid()}.part"
+    for left in root.glob("MBS-Xojo-Plugins-docs*.part"):
+        if left.stat().st_mtime < time.time() - 86400:  # from a killed sync
+            left.unlink(missing_ok=True)
     if current and current[0] > number and not args.force and args.release is None:
         if archive_is_usable(current[1]):
             print(f"  a newer local archive exists ({current[1].name}); keeping it\n")
@@ -336,19 +343,23 @@ def run_sync(args: argparse.Namespace) -> int:
         print(f"  {filename} is already downloaded")
     else:
         try:
-            download_archive(session, LISTING_URL + filename, target, args.timeout)
+            download_archive(session, LISTING_URL + filename, part, args.timeout)
+            size = part.stat().st_size // (1024 * 1024)
+            problem = archive_problem(part)
+            if not problem:
+                os.replace(part, target)
         except RequestError as exc:
             print(f"Download failed ({exc}).", file=sys.stderr)
             return 1
         except OSError as exc:
             print(f"Could not write {target} ({exc}).", file=sys.stderr)
             return 1
-        print(f"  downloaded {target.stat().st_size // (1024 * 1024)} MB")
-        problem = archive_problem(target)
+        finally:
+            part.unlink(missing_ok=True)
+        print(f"  downloaded {size} MB")
         if problem:
-            target.unlink(missing_ok=True)
             print(f"{filename} is not a usable documentation archive ({problem}); deleted.", file=sys.stderr)
-            if current and current[1] != target and archive_is_usable(current[1]):
+            if current and archive_is_usable(current[1]):
                 # The old archive still serves; the weekly check retries in a week.
                 write_sync_state(root, current[0], current[1].name, rejected=filename)
                 print(f"Keeping {current[1].name}; the next weekly check will try again.", file=sys.stderr)
@@ -407,9 +418,11 @@ def classify(base: str) -> str:
 
 def write_if_changed(path: Path, text: str) -> bool:
     path.parent.mkdir(parents=True, exist_ok=True)
-    if path.exists() and path.read_text(encoding="utf-8") == text:
+    data = text.encode("utf-8")
+    # Bytes, because a file an interrupted build cut short may not decode.
+    if path.exists() and path.read_bytes() == data:
         return False
-    path.write_text(text, encoding="utf-8")
+    path.write_bytes(data)
     return True
 
 
@@ -819,6 +832,7 @@ class Build:
         current_kind = None
         current_group = None
         for (member_page, anchor), item in ordered:
+            item.header.inherit(page.item.header)
             kind, extra = normalize_kind(item.kind)
             flags = list(dict.fromkeys(item.flags + extra))
             body_text = squash(text_of(item.body))
@@ -1298,6 +1312,8 @@ def run_build(args: argparse.Namespace) -> int:
     # Silent drift in the page template shows up here, not as an error.
     if not build.deprecated:
         print("  warning: no deprecated item was found; the deprecation markup may have changed", file=sys.stderr)
+    if not any(page.superclass for page in build.classes.values()):
+        print("  warning: no class names a superclass; the superclass markup may have changed", file=sys.stderr)
     if build.orphan_members:
         print(f"  warning: {build.orphan_members} member pages name no owning class and were filed under globals/", file=sys.stderr)
     if build.blank_plugins:

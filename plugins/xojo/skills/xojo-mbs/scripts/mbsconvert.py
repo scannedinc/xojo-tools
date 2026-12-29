@@ -313,6 +313,13 @@ class Header:
     targets: str = ""
     labels: tuple[str, ...] = ()   # the column labels as the page had them
 
+    def inherit(self, owner: "Header") -> None:
+        """Take from the class what a member's shorter header table leaves out."""
+        if "Plugin" not in self.labels:
+            self.plugin, self.plugin_href = owner.plugin, owner.plugin_href
+        if "Targets" not in self.labels:
+            self.platforms, self.targets = owner.platforms, owner.targets
+
 
 def parse_header(table: Node) -> Header:
     rows = table.find_all("tr")
@@ -552,7 +559,8 @@ def parse_member_list(ul: Node, refs: list[MemberRef], const_pages: list[str]) -
 def parse_const_table(table: Node) -> list[ConstRow]:
     """A Constant | Value | Description table, on class and -const pages."""
     rows = []
-    for tr in table.find_all("tr"):
+    # Direct rows only: a description cell can hold a table of its own.
+    for tr in [tr for part in (table, *table.elements("tbody")) for tr in part.elements("tr")]:
         cells = [c for c in tr.elements() if c.tag == "td"]
         if len(cells) < 2:
             continue
@@ -592,7 +600,7 @@ def parse_class_page(source: str, root: Node) -> ClassPage:
             continue
         if tag == "p":
             text = squash(text_of(node)).lower()
-            if text.startswith("super class:"):
+            if text.startswith(("superclass:", "super class:")):
                 a = node.find("a")
                 if a is not None:
                     page.superclass = squash(text_of(a))
@@ -618,7 +626,7 @@ def parse_class_page(source: str, root: Node) -> ClassPage:
                     page.subclasses = link_list(node)
                 elif low.startswith("interfaces"):
                     page.interfaces = link_list(node)
-                elif low.startswith("super class"):
+                elif low.startswith(("superclass", "super class")):
                     pass  # inherited member counts, nothing to keep
                 else:
                     page.sections.append((title.rstrip(":"), node))

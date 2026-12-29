@@ -13,7 +13,8 @@ What they pin:
   rejected download also stamps it when an older archive still serves
 - sync keeps a usable newer local archive, replaces an unusable one, and
   never re-downloads a pinned release that is already on disk
-- a failed download leaves no .part file behind, and a disk error is
+- a failed download leaves no file behind, a rejected one never replaces
+  a good archive, and a disk error is
   reported rather than raised
 - a full build of a small synthetic archive writes every page family, the
   indexes, and the build state, and a repeat build is a no-op until the
@@ -178,6 +179,19 @@ The limit, grouped.<BR>
 </div>
 """ + FOOT
 
+# The header table of a constant group names no platforms or targets.
+SHORT_HEADER_PAGE = HEAD + """
+<p>Back to <A href="class-nsundomanagermbs.html">NSUndoManagerMBS</a> class.  </p>
+<div class="M">
+<p class=ItemTitle><b><a href="class-nsundomanagermbs.html">NSUndoManagerMBS</a>.<A name="g1">kGrouped = 7</A></b></p>
+<table class=FunctionHeaderTable>
+<tr><td>Type</td><td>Topic</td><td>Version</td></tr>
+<tr><td>const</td><td><A href="topic-addressbook.html">Addressbook</A></td><td>13.2</td></tr>
+</table>
+A grouped constant.<BR>
+</div>
+""" + FOOT
+
 UNDO_PROPERTY_PAGE = HEAD + """
 <p>Back to <A href="class-nsundomanagermbs.html">NSUndoManagerMBS</a> class.  </p>
 <div class="M">
@@ -337,6 +351,54 @@ class ArchiveTests(unittest.TestCase):
         (self.dir / "junk.zip").write_bytes(b"not a zip")
         self.assertFalse(mbsdocs.archive_is_usable(self.dir / "junk.zip"))
 
+    def test_damaged_entry_is_refused(self):
+        path = make_archive(self.dir)
+        with zipfile.ZipFile(path) as zf:
+            info = zf.infolist()[0]
+        data = bytearray(path.read_bytes())
+        start = info.header_offset + 30 + len(info.filename)
+        data[start:start + 8] = b"\xff" * 8
+        path.write_bytes(data)
+        self.assertEqual(mbsdocs.archive_problem(path), "a damaged entry")
+
+    def test_forced_sync_keeps_the_good_archive_when_the_download_is_bad(self):
+        good = make_archive(self.dir, 263)
+        before = good.read_bytes()
+
+        def fake_download(session, url, target, timeout):
+            target.write_bytes(b"<html>an error page</html>")
+
+        args = argparse.Namespace(dest=self.dir, force=True, release=None, timeout=1.0)
+        out = io.StringIO()
+        with mock.patch.object(mbsdocs, "fetch_listing", return_value=LISTING), \
+                mock.patch.object(mbsdocs, "download_archive", side_effect=fake_download), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            self.assertEqual(mbsdocs.run_sync(args), 1)
+        self.assertEqual(good.read_bytes(), before)
+        self.assertFalse(list(self.dir.glob("*.part")))
+
+    def test_sync_leaves_another_running_download_alone(self):
+        source = self.dir / "source"
+        source.mkdir()
+        payload = make_archive(source, 263).read_bytes()
+        other = self.dir / "MBS-Xojo-Plugins-docs263.zip.1.part"
+        other.write_bytes(b"half")
+        dead = self.dir / "MBS-Xojo-Plugins-docs262.zip.2.part"
+        dead.write_bytes(b"half")
+        os.utime(dead, (1, 1))
+
+        def fake_download(session, url, target, timeout):
+            target.write_bytes(payload)
+
+        args = argparse.Namespace(dest=self.dir, force=False, release=None, timeout=1.0)
+        with mock.patch.object(mbsdocs, "fetch_listing", return_value=LISTING), \
+                mock.patch.object(mbsdocs, "download_archive", side_effect=fake_download), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(mbsdocs.run_sync(args), 0)
+        self.assertEqual((self.dir / "MBS-Xojo-Plugins-docs263.zip").read_bytes(), payload)
+        self.assertEqual(other.read_bytes(), b"half")
+        self.assertFalse(dead.exists())
+
     def test_newest_local(self):
         make_archive(self.dir, 262)
         newest = make_archive(self.dir, 263)
@@ -446,7 +508,7 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(self.state()["release"], 262)
         self.assertFalse((self.dir / "MBS-Xojo-Plugins-docs263.zip").exists())
 
-    def test_download_leaves_no_part_file(self):
+    def test_failed_download_leaves_no_file(self):
         class Response:
             status_code = 200
             headers = {"Content-Length": "4"}
@@ -470,7 +532,7 @@ class ArchiveTests(unittest.TestCase):
         with quiet, mock.patch.object(mbsdocs, "DOWNLOAD_RETRIES", 0):
             with self.assertRaises(mbsdocs.RequestError):
                 mbsdocs.download_archive(session, "u", target, 1.0)
-            self.assertFalse(list(self.dir.glob("*.part")))
+            self.assertFalse(target.exists())
 
             class DiskFull(Response):
                 def iter_content(self, chunk_size=0):
@@ -479,7 +541,7 @@ class ArchiveTests(unittest.TestCase):
             session.get.return_value = DiskFull()
             with self.assertRaises(OSError):
                 mbsdocs.download_archive(session, "u", target, 1.0)
-            self.assertFalse(list(self.dir.glob("*.part")))
+            self.assertFalse(target.exists())
 
     def test_missing_archive_is_not_retried(self):
         class NotFound:
@@ -568,6 +630,7 @@ class BuildTests(unittest.TestCase):
         # CNContainerMBS has no page in this archive, so the link becomes text.
         self.assertIn("**Deprecated.** You can use CNContainerMBS class instead.", page)
         self.assertIn("Super class: ABRecordMBS", page)
+        self.assertNotIn("## Superclass", page)
         self.assertIn("| [BaseURL](abaccountmbs.members.md#addressbook-abaccountmbs-property-b1) | as String | The base URL for this account. |", page)
         self.assertIn("## Constants (2)", page)
         self.assertIn("| [kABArrayProperty](abaccountmbs.members.md#const-kabarrayproperty) | 5 | One of the property type constants. |", page)
@@ -763,6 +826,28 @@ class BuildTests(unittest.TestCase):
         self.assertIn("Done.", out)
         self.assertFalse(stale.exists())
 
+    def test_a_member_without_platform_columns_takes_them_from_its_class(self):
+        for path in self.assets.glob("*.zip"):
+            path.unlink()
+        make_archive(self.assets, pages={**PAGES, "cocoatext-nsundomanagermbs-constgroup.html": SHORT_HEADER_PAGE})
+        self.build()
+        members = self.read("members.tsv").splitlines()
+        header = members[0].split("\t")
+        row = next(dict(zip(header, r.split("\t"))) for r in members if r.startswith("NSUndoManagerMBS.kGrouped\t"))
+        self.assertEqual(
+            (row["plugin"], row["since"], row["platforms"], row["targets"]),
+            ("MBS MacCocoa Plugin", "13.2", "MI", "Desktop & iOS"),
+        )
+
+    def test_a_page_cut_off_mid_character_is_rewritten(self):
+        self.build()
+        page = self.dest / "classes" / "abaccountmbs.members.md"
+        good = page.read_bytes()
+        page.write_bytes(good[: good.index("·".encode("utf-8")) + 1])
+        code, out = self.build(force=True)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(page.read_bytes(), good)
+
     def test_class_named_member_stays_a_class(self):
         self.build()
         page = self.read("classes/nsundomanagermbs.md")
@@ -805,7 +890,7 @@ class BuildTests(unittest.TestCase):
     def test_template_drift_is_reported(self):
         # Neither the badge word, the notice sentence, nor the pink style survives.
         pages = {
-            name: html.replace("Deprecated", "Old").replace("This item is deprecated", "This item is old").replace("#FEE", "#EEE")
+            name: html.replace("Deprecated", "Old").replace("This item is deprecated", "This item is old").replace("#FEE", "#EEE").replace("Superclass", "Parent")
             for name, html in PAGES.items()
         }
         for path in self.assets.glob("*.zip"):
@@ -814,6 +899,7 @@ class BuildTests(unittest.TestCase):
         code, out = self.build()
         self.assertEqual(code, 0, out)
         self.assertIn("no deprecated item was found", out)
+        self.assertIn("no class names a superclass", out)
         self.assertIn("has no Release Notes.html", out)
 
     def test_empty_global_page_gets_no_file_and_no_links(self):

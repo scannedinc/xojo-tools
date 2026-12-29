@@ -269,6 +269,14 @@ class RunBuildPruneGateTests(unittest.TestCase):
                     self.assertEqual(self.build(), 0)
                 self.assertEqual(old.exists(), survives)
 
+    def test_a_page_cut_off_mid_character_is_rewritten(self):
+        self.build_complete()
+        page = self.dest / "api/listbox.md"
+        good = page.read_bytes()
+        page.write_bytes(good + b"\xc2")
+        self.assertEqual(self.build(force=True), 0)
+        self.assertEqual(page.read_bytes(), good)
+
     def test_missing_output_is_rebuilt(self):
         self.build_complete()
         for name in ("classes.tsv", "members.tsv", "api/listbox.md"):

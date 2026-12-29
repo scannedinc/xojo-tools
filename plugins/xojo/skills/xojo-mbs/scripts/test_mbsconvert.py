@@ -51,7 +51,7 @@ HEADER_TABLE = """
 
 CLASS_PAGE = HEAD + """
 <H3>ABAccountMBS class &nbsp; <b style="color: #8B0000"> Deprecated </b></H3>
-<P>Super class: <A href="class-abrecordmbs.html">ABRecordMBS</A></p>
+<P>Superclass: <A href="class-abrecordmbs.html">ABRecordMBS</A></p>
 <div class="M">
 """ + HEADER_TABLE.format(type="class") + """
 <DIV style="width: 300px; float: right; background-color: #FEE;">
@@ -77,7 +77,7 @@ This is an abstract class. You can&#39;t create an instance.<BR>
 <li class="M">delegate <A href="delegate-abaccountmbs-donembs.html#d1" title="Called when done.">DoneMBS</A>(ok as boolean)</li>
 <LI><a href="class-abaccountmbs-const.html">3 constants</A></LI>
 </ul>
-<h4>Super class <A href="class-abrecordmbs.html">ABRecordMBS</A></h4>
+<h4>Superclass <A href="class-abrecordmbs.html">ABRecordMBS</A></h4>
 <ul>
 <LI>1 properties<UL></UL></LI>
 </ul>
@@ -331,6 +331,16 @@ class ClassPageTests(unittest.TestCase):
 
 
 class ConstTableTests(unittest.TestCase):
+    def test_a_table_inside_a_description_adds_no_rows(self):
+        root = mc.parse_html(
+            "<table><tr><th>Constant</th><th>Value</th><th>Description</th></tr>"
+            "<tr><td>kFormat</td><td>44</td><td><table><tr><td>currency: $</td><td>5,000.00</td></tr></table></td></tr>"
+            "<tr><td>kNext</td><td>45</td><td>Next.</td></tr></table>"
+        )
+        rows = mc.parse_const_table(root.find("table"))
+        self.assertEqual([(r.name, r.value) for r in rows], [("kFormat", "44"), ("kNext", "45")])
+        self.assertIn("5,000.00", mc.text_of(rows[0].description_nodes))
+
     def test_rows(self):
         rows = mc.parse_const_page("class-abaccountmbs-const", mc.parse_html(CONST_PAGE))
         self.assertEqual([(r.name, r.value) for r in rows], [("kABArrayProperty", "5"), ("kABNoValue", "0")])
