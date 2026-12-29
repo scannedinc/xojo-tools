@@ -20,6 +20,7 @@ AgenticMode=True
 `AgenticMode` is a project setting in `.xojo_project`, with the values `True` and `False`. See [xojo-project.md](xojo-project.md#agentic-mode) for its position and omission behavior.
 
 - `True` makes the IDE enter Agentic Mode when it opens the project. `False` leaves the mode off.
+- The key records the mode as of the last save, not its current state. Turning the mode on or off takes effect at once but does not write the manifest: the key keeps its old value until the project is saved. A tool that relies on the key needs the project saved after the mode is changed.
 - The setting is stored in the text manifest only. No RbBF record and no XML element carries it, so it cannot survive a conversion through either single-file form. A writer producing a manifest from a binary or XML project states `AgenticMode=False`.
 - The key says nothing about whether the instruction files exist. A reader must not treat their absence as an error, nor infer the mode from their presence.
 

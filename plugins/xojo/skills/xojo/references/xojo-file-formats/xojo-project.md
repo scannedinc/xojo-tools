@@ -446,7 +446,7 @@ A manifest saved by an older IDE lacks the settings keys introduced after it. Wh
 AgenticMode=False
 ```
 
-`AgenticMode` records whether the IDE enters Agentic Mode when it opens the project. It has no Build Settings control; the IDE sets it from **File > Agentic Mode** and from the **for AI (Agentic Mode)** checkbox in the Project Chooser.
+`AgenticMode` records whether the IDE enters Agentic Mode when it opens the project. It has no Build Settings control; the mode is set from **File > Agentic Mode** and from the **for AI (Agentic Mode)** checkbox in the Project Chooser. The key is written when the project is saved, not when the mode changes, so it can differ from the mode currently in effect.
 
 - The values are `True` and `False`.
 - A manifest written by Xojo 2026r3 or later states the key at either value, in every project type. A manifest written by an earlier version has no such key, and its absence means `False`.
