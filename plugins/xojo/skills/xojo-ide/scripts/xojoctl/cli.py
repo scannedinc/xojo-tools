@@ -22,6 +22,7 @@ from .targets import *  # noqa: F401,F403
 from .diagnostics import *  # noqa: F401,F403
 from .render import *  # noqa: F401,F403
 from .connection import *  # noqa: F401,F403
+from .agentserver import *  # noqa: F401,F403
 from .commands import *  # noqa: F401,F403
 
 
@@ -53,7 +54,7 @@ COMMAND_GROUPS: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
     ("PROJECT COMMANDS", ("analyze", "build", "run", "stop")),
     ("PROJECT STATE", ("open", "save", "close", "reload")),
     ("INSPECTION", ("status", "projects", "version", "targets")),
-    ("ADVANCED", ("script", "capture")),
+    ("ADVANCED", ("agent", "script", "capture")),
 )
 
 COMMAND_BLURBS = {
@@ -69,6 +70,7 @@ COMMAND_BLURBS = {
     "projects": "List open workspaces and which one is frontmost",
     "version": "Report the running IDE's version",
     "targets": "List BuildApp target constants (offline)",
+    "agent": "List or send agent server commands (Xojo 2026r4)",
     "script": "Send arbitrary IDE Script",
     "capture": "Log every protocol message (debugging)",
 }
@@ -89,6 +91,9 @@ COMMAND_EXAMPLES = {
                 "analyze --project MyApp.xojo_project --discard"),
     "build": ("build --target darwin-arm64",
               "build -t 9 -t 24 --stop-on-error"),
+    "agent": ("agent",
+              "agent AddProjectItem 'sourceCode=Class Customer'",
+              "agent GetMessages startIndex=0"),
     "script": ("script 'Print Str(6*7)'",
                "script --file build.xojo_script"),
     "targets": ("targets --host", "targets darwin"),
@@ -98,7 +103,8 @@ COMMAND_EXAMPLES = {
     "close": ("close --save", "close --discard"),
     "reload": ("reload --discard",
                "reload --discard --file Views/Window1.xojo_window",
-               "reload --discard --item Utils.Customer"),
+               "reload --discard --item Utils.Customer",
+               "reload --discard --changed"),
     "capture": ("capture --seconds 60 --json > capture.json",),
 }
 
@@ -257,6 +263,12 @@ def build_parser() -> argparse.ArgumentParser:
                                "XojoIDE), matching XOJO_IPCPATH")
         conn.add_argument("--trust-foreign-socket", action="store_true",
                           help="connect even if the socket is owned by another user")
+    conn.add_argument("--channel", choices=("auto", "agent", "ide"),
+                      default="auto",
+                      help="how to reach the IDE. auto (the default) uses the "
+                           "agent server of Xojo 2026r4 for a project in "
+                           "Agentic Mode, and IDE Communicator otherwise; "
+                           "agent and ide force one")
     conn.add_argument("--port", type=_port_arg, default=None,
                       help="Windows: loopback TCP port; skips discovery "
                            "(defaults to XOJOCTL_PORT if set)")
@@ -283,6 +295,12 @@ def build_parser() -> argparse.ArgumentParser:
                      help="when to colorize output (default auto)")
     out.add_argument("-q", "--quiet", action="store_true",
                      help="suppress progress and advisory notes on stderr")
+
+    proj = HelpfulParser(add_help=False)
+    proj.add_argument("--project", metavar="PATH",
+                      help="the project to act on (default: the one whose "
+                           "folder you are in); on IDE Communicator it must "
+                           "be the front project")
 
     pol = HelpfulParser(add_help=False)
     pol.add_argument("-W", "--warnings-as-errors", action="store_true",
@@ -313,11 +331,12 @@ def build_parser() -> argparse.ArgumentParser:
                         "project takes far longer than a small one"
                         % WORK_CEILING)
     s.add_argument("--project", metavar="PATH",
-                   help="run one bracketed session: open PATH fresh from "
-                        "disk, analyze, close without saving (requires "
-                        "--discard)")
+                   help="judge PATH as it is on disk, discarding unsaved IDE "
+                        "changes (requires --discard). The agent server "
+                        "reloads the project and leaves it open; IDE "
+                        "Communicator opens it fresh and closes it again")
     s.add_argument("--discard", action="store_true",
-                   help="confirm the session's discarding closes")
+                   help="confirm that --project discards unsaved changes")
     s.set_defaults(func=cmd_analyze)
 
     s = sub.add_parser("build", parents=[conn, out, pol],
@@ -347,6 +366,20 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--stdin", action="store_true", help="read the script from stdin")
     s.set_defaults(func=cmd_script)
 
+    s = sub.add_parser(
+        "agent", parents=[conn, proj, out],
+        help="list or send agent server commands",
+        description="Sends one command to the agent server of Xojo 2026r4 or "
+                    "later, for a project in Agentic Mode. With no command it "
+                    "lists what the server offers, with each parameter. "
+                    "Prefer reload, analyze, run and stop where they fit: "
+                    "they also wait for the outcome.")
+    s.add_argument("agent_command", nargs="?", metavar="COMMAND",
+                   help="for example AddProjectItem or GetMessages")
+    s.add_argument("agent_params", nargs="*", metavar="NAME=VALUE",
+                   help="the command's parameters; projectPath is added")
+    s.set_defaults(func=cmd_agent)
+
     s = sub.add_parser("targets", parents=[out],
                        help="list BuildApp target constants (offline)",
                        description="List BuildApp target constants (offline). "
@@ -367,13 +400,13 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(func=cmd_version)
 
     s = sub.add_parser(
-        "run", parents=[conn, out, pol],
+        "run", parents=[conn, proj, out, pol],
         help="run the open project in the IDE debugger",
         description="Runs the open PROJECT in the IDE debugger. To send an IDE "
                     "Script, use '%s script'." % INVOCATION)
     s.set_defaults(func=cmd_run)
 
-    s = sub.add_parser("stop", parents=[conn, out],
+    s = sub.add_parser("stop", parents=[conn, proj, out],
                        help="stop the running project")
     s.set_defaults(func=cmd_stop)
 
@@ -420,7 +453,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(func=cmd_close)
 
     s = sub.add_parser(
-        "reload", parents=[conn, out],
+        "reload", parents=[conn, proj, out],
         help="reload the front project from disk",
         description="Re-reads the front project, or just the named items, "
                     "from disk. On Xojo 2026r3 or later --file and --item "
@@ -439,6 +472,10 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--item", metavar="NAME", action="append",
                    help="reload this project item, by its dotted Navigator "
                         "path (Folder.Class) or bare name; repeatable")
+    s.add_argument("--changed", action="store_true",
+                   help="reload every file that changed since the IDE loaded "
+                        "it, for when you do not know which; needs Xojo "
+                        "2026r4 and always uses IDE Communicator")
     s.add_argument("--discard", action="store_true",
                    help="discard unsaved changes and reload")
     s.set_defaults(func=cmd_reload)
@@ -549,6 +586,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                 render_targets(res, st, stdout)
             elif res.command == "projects":
                 render_projects(res, st, stdout)
+            elif res.command == "agent":
+                render_agent(res, st, stdout)
             else:
                 render_human(res, st, stdout)
             stdout.flush()      # keep notes after output when both are a tty

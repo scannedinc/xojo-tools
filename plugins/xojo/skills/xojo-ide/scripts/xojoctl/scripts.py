@@ -181,6 +181,11 @@ def script_reload_project() -> str:
     return "ReloadProject\nPrint %s" % xojo_string_literal("reloaded")
 
 
+def script_reload_changed() -> str:
+    """Reload the files that changed since the IDE loaded them (2026r4+)."""
+    return "ReloadChangedFiles\nPrint %s" % xojo_string_literal("reloaded")
+
+
 def script_reload_item(item: str) -> str:
     """Reload ONE project item from disk (Xojo 2026r3+).
 
@@ -277,6 +282,7 @@ __all__ = [
     "script_front_path",
     "script_list_windows",
     "script_open_project",
+    "script_reload_changed",
     "script_reload_item",
     "script_reload_project",
     "script_run",

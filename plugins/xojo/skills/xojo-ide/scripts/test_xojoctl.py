@@ -13,6 +13,7 @@ Exits 0 if every check passes.
 from __future__ import annotations
 
 import argparse
+import http.server
 import io
 import json
 import os
@@ -34,6 +35,11 @@ os.environ["NO_COLOR"] = "1"
 os.environ.pop("XOJOCTL_COLOR", None)
 
 import xojoctl as X  # noqa: E402
+
+# No test may reach a real IDE's agent server. Port 9 is the discard port.
+for _mod in X._MODULES:
+    if hasattr(_mod, "AGENT_DEFAULT_URL"):
+        _mod.AGENT_DEFAULT_URL = "http://localhost:9/xojo"
 
 PASS = 0
 FAIL = 0
@@ -569,6 +575,9 @@ class MockIDE:
             found = name in self.reload_items
             self._send(conn, {"tag": tag, "response":
                               "reloaded" if found else X.RELOAD_ITEM_MISSING})
+            return
+        if "ReloadChangedFiles\n" in script:
+            self._send(conn, {"tag": tag, "response": "reloaded"})
             return
         if "ReloadProject\n" in script:
             if self.reload_load_error:
@@ -1963,8 +1972,9 @@ def test_command_flows() -> None:
         check("script: late output recovered end-to-end",
               res.result["output"], "42")
 
-        def reload(item=None, file=None, discard=True):
-            return run(X.cmd_reload, item=item, file=file, discard=discard)
+        def reload(item=None, file=None, discard=True, changed=False):
+            return run(X.cmd_reload, item=item, file=file, discard=discard,
+                       changed=changed)
 
         def sent_since(mark):
             return "\n".join(ide.scripts[mark:])
@@ -1987,7 +1997,7 @@ def test_command_flows() -> None:
         check("reload: pre-2026r3 falls back to close-and-reopen",
               (res.exit_code, res.result["mechanism"], res.summary),
               (0, "close_and_reopen",
-               "reloaded the front project from disk (close and reopen)"))
+               "reloaded the project from disk (close and reopen)"))
         check("reload: the only open project is reopened behind a keeper "
               "off macOS",
               "reload_keeper_project" in codes(res), sys.platform != "darwin")
@@ -2014,7 +2024,7 @@ def test_command_flows() -> None:
         res = reload()
         check("reload: 2026r3 uses ReloadProject itself",
               (res.exit_code, res.result["mechanism"], res.summary),
-              (0, "reload_project", "reloaded the front project from disk"))
+              (0, "reload_project", "reloaded the project from disk"))
         check("reload: the project path is recorded", res.project["path"],
               manifest)
         ide.reload_load_error = True
@@ -2030,6 +2040,19 @@ def test_command_flows() -> None:
               (res.ok, res.exit_code, [d["type"] for d in res.diagnostics]),
               (False, 1, ["IDE Version Conflict", "Unreadable Project"]))
         ide.reload_load_error = ide.reload_fatal = False
+        was, ide.version = ide.version, "2026.03"
+        res = reload(changed=True)
+        check("reload --changed: 2026r3 reloads the project, with a note",
+              (res.result["mechanism"], codes(res)),
+              ("reload_project", ["changed_reload_unsupported"]))
+        ide.version = "2026.04"
+        res = reload(changed=True)
+        check("reload --changed: 2026r4 reloads the changed files",
+              (res.exit_code, res.result["mechanism"], res.summary),
+              (0, "reload_changed_files", "reloaded the changed files from disk"))
+        check_raises("reload --changed: takes no --file",
+                     lambda: reload(changed=True, file=[alpha]), X.XojoError)
+        ide.version = was
         res = reload(item=["Window1"])
         check("reload: item success records the item",
               (res.exit_code, res.result["item"], res.result["scope"],
@@ -2104,6 +2127,264 @@ def test_command_flows() -> None:
         ide.close()
 
 
+class MockAgentServer:
+    """The HTTP side of a 2026r4 IDE, holding one project."""
+
+    COMMANDS = ("ReloadProjectItem", "ReloadProject", "CompileProject",
+                "RunProject", "StopApp", "GetMessages")
+
+    def __init__(self, folder: str) -> None:
+        self.folder = folder
+        self.calls = []
+        self.busy = 0                 # answer this many commands with 503
+        self.unknown_items = set()
+        self.compile_answer = {"errorCount": 0, "warningCount": 0,
+                               "errors": [], "warnings": []}
+        self.on_run = lambda: None
+        mock = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def _send(self, status, body, **headers):
+                data = json.dumps(body).encode("utf-8")
+                self.send_response(status)
+                for k, v in headers.items():
+                    self.send_header(k.replace("_", "-"), v)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def do_GET(self):
+                self._send(200, {
+                    "AgentVersion": "1", "XojoVersion": "2026.04",
+                    "commands": [{"name": n, "method": "POST",
+                                  "description": n + " text",
+                                  "parameters": []} for n in mock.COMMANDS]})
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(
+                    int(self.headers["Content-Length"])))
+                name = self.path.rsplit("/", 1)[1]
+                if mock.busy:
+                    mock.busy -= 1
+                    self._send(503, {"ok": False, "error": "The IDE is busy.",
+                                     "retryAfterSeconds": 0.01})
+                    return
+                mock.calls.append((name, body))
+                if name == "ReloadProjectItem" and body["itemName"] in mock.unknown_items:
+                    self._send(500, {"ok": False, "error": "Could not reload it."})
+                    return
+                if name == "CompileProject":
+                    mock.write("XojoCompileErrors.json", mock.compile_answer)
+                if name == "RunProject":
+                    mock.on_run()
+                self._send(200, {"ok": True, "message": "", "result": name})
+
+        self.server = http.server.ThreadingHTTPServer(("localhost", 0), Handler)
+        self.server.daemon_threads = True
+        self.url = "http://localhost:%d/xojo" % self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever,
+                         kwargs={"poll_interval": 0.01}, daemon=True).start()
+
+    def write(self, name, value):
+        with open(os.path.join(self.folder, name), "w", encoding="utf-8") as fh:
+            json.dump(value, fh)
+
+    def names(self):
+        got, self.calls = [n for n, _ in self.calls], []
+        return got
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+def test_agent_server() -> None:
+    """The channel choice, and each command that can use the agent server."""
+    print("\nagent server (mock HTTP server)")
+    import contextlib
+    folder = tempfile.mkdtemp()
+    project = os.path.join(folder, "Probe.xojo_project")
+    alpha = os.path.join(folder, "Utils", "Alpha.xojo_code")
+    xml = os.path.join(folder, "XmlThing.xojo_xml_code")
+    old_open, old_cwd = X.open_client, os.getcwd()
+    saved = {k: os.environ.pop(k, None) for k in ("XOJOCTL_PORT", "XOJO_IPCPATH")}
+    mock = MockAgentServer(folder)
+    settle = X.AGENT_RUN_SETTLE
+    set_global("AGENT_RUN_SETTLE", 0.0)
+
+    def manifest(agentic):
+        with open(project, "w", encoding="utf-8", newline="") as fh:
+            fh.write(_PROBE_MANIFEST + "AgenticMode=%s\r\n" % agentic)
+
+    def refuse(args, res):
+        raise X.TransportUnavailable("IDE Communicator was used")
+
+    def run(*argv):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            code = X.main(list(argv) + ["--json"])
+        return code, json.loads(out.getvalue())
+
+    try:
+        set_global("open_client", refuse)
+        os.makedirs(os.path.dirname(alpha))
+        for path in (alpha, xml):
+            open(path, "w").close()
+        manifest("True")
+        mock.write("XojoAgentServer.json", {"port": 1, "baseURL": mock.url})
+        os.chdir(folder)
+
+        check("the project around the working directory is found",
+              X.same_file(X.find_project(), project), True)
+        check("a file's project is found from the file",
+              X.same_file(X.find_project([alpha], start="/"), project), True)
+        check("a file no manifest names has no project",
+              X.find_project([os.path.join(folder, "stray.txt")]), None)
+
+        code, doc = run("version")
+        check("version comes from the agent server",
+              (code, doc["result"]["version"], doc["connection"]["transport"]),
+              (0, "2026.04", "agent_server"))
+        check("and sends no command", mock.names(), [])
+
+        code, doc = run("reload", "--discard", "--file", alpha)
+        check("reload --file reloads one item by its Navigator path",
+              (code, doc["result"]["mechanism"], doc["result"]["items"][0]["item"]),
+              (0, "reload_project_item", "Utils.Alpha"))
+        check("but sends the bare name, all the server accepts",
+              mock.calls[0][1]["itemName"], "Alpha")
+        check("every command names the project folder",
+              X.same_file(mock.calls[0][1]["projectPath"], folder), True)
+        check("one item, one command", mock.names(), ["ReloadProjectItem"])
+
+        code, doc = run("reload", "--discard", "--file", alpha, "--file", project)
+        check("an edited manifest reloads the project, with no app running",
+              (code, doc["result"]["mechanism"], mock.names()),
+              (0, "reload_project", ["StopApp", "ReloadProject"]))
+        run("reload", "--discard", "--file", xml)
+        check("so does an XML external", mock.names(), ["StopApp", "ReloadProject"])
+
+        mock.unknown_items = {"Alpha", "Nope"}
+        code, doc = run("reload", "--discard", "--file", alpha)
+        check("an item the IDE does not have yet reloads the project",
+              (code, doc["notes"][0]["code"], doc["notes"][0]["targets"][0]["reason"],
+               mock.names()),
+              (0, "item_reload_full_fallback", "not_in_ide",
+               ["ReloadProjectItem", "StopApp", "ReloadProject"]))
+        code, doc = run("reload", "--discard", "--item", "Nope")
+        check("a mistyped --item is an error", (code, mock.names()),
+              (X.EX_USAGE, ["ReloadProjectItem"]))
+
+        code, _ = run("reload", "--file", alpha)
+        check("reload still wants --discard", (code, mock.names()), (X.EX_USAGE, []))
+
+        mock.busy = 2
+        code, _ = run("reload", "--discard", "--file", project)
+        check("a busy IDE is waited for", (code, mock.names()),
+              (0, ["StopApp", "ReloadProject"]))
+
+        mock.write("XojoCompileErrors.json", {"errorCount": 9, "errors": [{}]})
+        code, doc = run("analyze")
+        check("analyze ignores a stale answer and reports a clean project",
+              (code, doc["outcome"], mock.names()), (0, "success", ["CompileProject"]))
+        check("and leaves no answer file behind",
+              os.path.exists(os.path.join(folder, "XojoCompileErrors.json")), False)
+        code, doc = run("run")
+        check("run reports a launch", (code, doc["outcome"], mock.names()),
+              (0, "success", ["RunProject"]))
+        for by, want in (("breakpoint", 0), ("exception", X.EX_PROJECT_ERRORS)):
+            mock.on_run = lambda by=by: mock.write("XojoStack.json", {
+                "stoppedBy": by, "stack": [{"location": "App.Event.Run", "line": 4}]})
+            code, doc = run("run")
+            check("run reports a stop at %s" % by,
+                  (code, doc["outcome"], doc["result"]["stopped_by"],
+                   doc["result"]["stack"][0]["line"]),
+                  (want, "stopped_in_debugger", by, 4))
+        mock.on_run = lambda: mock.write("XojoCompileErrors.json", {
+            "errorCount": 1, "errors": [{"location": "App.Run, line 1", "message": "no"}]})
+        code, doc = run("run")
+        check("run reports a failed compile", (code, doc["outcome"]),
+              (X.EX_PROJECT_ERRORS, "project_errors"))
+        mock.names()
+
+        mock.compile_answer = {
+            "errorCount": 1, "warningCount": 1,
+            "errors": [{"type": "Error", "location": "App.Run, line 4", "line": 4,
+                        "message": "Type mismatch", "code": 'Var x As Integer = "no"',
+                        "matchStart": 19, "matchLength": 4, "match": '"no"'}],
+            "warnings": [{"type": "Warning", "location": "App.Run, line 3", "line": 3,
+                          "message": "unused", "code": "Var y As Integer",
+                          "matchStart": -1, "matchLength": 0, "match": ""}]}
+        code, doc = run("analyze", "--severity", "errors")
+        d = doc["diagnostics"]
+        check("analyze reports errors in the usual shape",
+              (code, len(d), d[0]["location"], d[0]["line"], d[0]["source"]),
+              (X.EX_PROJECT_ERRORS, 1, "App.Run", 4, '"no"'))
+        check("and counts them all", (doc["counts"]["errors"], doc["counts"]["warnings"]),
+              (1, 1))
+        mock.names()
+        run("analyze", "--project", project, "--discard")
+        check("analyze --project judges the disk", mock.names(),
+              ["StopApp", "ReloadProject", "CompileProject"])
+
+        code, doc = run("agent", "getmessages", "startIndex=0")
+        check("agent sends any listed command", (code, doc["result"]["command"],
+              mock.calls[0][1]["startIndex"]), (0, "GetMessages", "0"))
+        mock.names()
+        code, _ = run("agent", "Nonsense")
+        check("agent refuses one the server does not list",
+              (code, mock.names()), (X.EX_USAGE, []))
+
+        code, _ = run("reload", "--discard", "--changed")
+        check("reload --changed needs IDE Communicator",
+              (code, mock.names()), (X.EX_CONNECT, []))
+        code, _ = run("analyze", "--item", "App")
+        check("analyze --item needs IDE Communicator", code, X.EX_CONNECT)
+        code, _ = run("stop", "--channel", "ide")
+        check("--channel ide is obeyed", (code, mock.names()), (X.EX_CONNECT, []))
+
+        with open(project, "a", encoding="utf-8", newline="") as fh:
+            fh.write("Class=Alpha;Tools/Alpha.xojo_code;&h1;&h0000000055550FFF;false\r\n")
+        code, doc = run("reload", "--discard", "--file", alpha)
+        check("two items with one name reload the project instead",
+              (code, doc["notes"][0]["targets"][0]["reason"], mock.names()),
+              (0, "ambiguous_name", ["StopApp", "ReloadProject"]))
+
+        manifest("False")
+        code, _ = run("reload", "--discard", "--file", alpha)
+        check("a project outside Agentic Mode goes to IDE Communicator",
+              (code, mock.names()), (X.EX_CONNECT, []))
+        code, doc = run("stop", "--channel", "agent")
+        check("and --channel agent will not turn the mode on",
+              (code, "Agentic Mode" in doc["error"]["message"], mock.names()),
+              (X.EX_USAGE, True, []))
+
+        manifest("True")
+        mock.write("XojoAgentServer.json", {"baseURL": "http://example.com:80/xojo"})
+        code, doc = run("stop")
+        check("an address on another computer is refused",
+              (code, "not an address on this computer" in doc["error"]["message"]),
+              (X.EX_USAGE, True))
+        mock.write("XojoAgentServer.json", {"baseURL": "http://localhost:9/xojo"})
+        code, _ = run("stop")
+        check("no server falls back to IDE Communicator", code, X.EX_CONNECT)
+        code, doc = run("stop", "--channel", "agent")
+        check("unless the agent server was asked for",
+              (code, "no agent server" in doc["error"]["message"]), (X.EX_CONNECT, True))
+    finally:
+        os.chdir(old_cwd)
+        set_global("open_client", old_open)
+        set_global("AGENT_RUN_SETTLE", settle)
+        for k, v in saved.items():
+            if v is not None:
+                os.environ[k] = v
+        mock.close()
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def main() -> int:
     test_escaping()
     test_shell_path()
@@ -2139,6 +2420,7 @@ def main() -> int:
     test_peer_uid()
     test_render_output_with_warning()
     test_command_flows()
+    test_agent_server()
     test_client()
     print("\n%d passed, %d failed" % (PASS, FAIL))
     return 1 if FAIL else 0

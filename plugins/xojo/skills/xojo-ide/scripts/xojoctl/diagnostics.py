@@ -286,6 +286,10 @@ class Note:
         "item_reload_unsupported", "info",
         "Reloading single project items needs Xojo %s or later, so the whole "
         "project was reloaded instead." % RELOAD_MIN_XOJO_NAME, None)
+    CHANGED_RELOAD_UNSUPPORTED = (
+        "changed_reload_unsupported", "info",
+        "Reloading only the changed files needs Xojo 2026r4 or later, so the "
+        "whole project was reloaded instead.", None)
     ITEM_RELOAD_FULL_FALLBACK = (
         "item_reload_full_fallback", "info",
         "ReloadProjectItem cannot reload every target here -- an external "

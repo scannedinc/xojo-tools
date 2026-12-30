@@ -27,6 +27,7 @@ from .targets import *  # noqa: F401,F403
 from .diagnostics import *  # noqa: F401,F403
 from .render import *  # noqa: F401,F403
 from .connection import *  # noqa: F401,F403
+from .agentserver import *  # noqa: F401,F403
 
 
 # Severity order for judging a multi-part reply: every part arrived under one
@@ -110,9 +111,52 @@ def apply_classification(res: Result, cl: Classification,
     res.outcome, res.summary = "success", "no errors, no warnings"
 
 
+def _project_option(args: argparse.Namespace) -> Optional[str]:
+    raw = getattr(args, "project", None)
+    return project_argument(raw) if raw is not None else None
+
+
+def _set_timing(res: Result, started: float, wall: float, **extra: int) -> None:
+    res.timing = dict({"started_at": _iso_utc(wall),
+                       "elapsed_ms": int((time.monotonic() - started) * 1000)},
+                      **extra)
+
+
+def _agent_for(args: argparse.Namespace, res: Result,
+               files: Sequence[str] = ()) -> Optional[AgentServer]:
+    """The agent server for the project this command means, or None."""
+    if getattr(args, "channel", "ide") == "ide":
+        return None
+    server = agent_channel(args, res,
+                           _project_option(args) or find_project(files))
+    res.result.pop("commands", None)
+    return server
+
+
+def _check_front_project(args: argparse.Namespace, client: Client,
+                         action: str) -> None:
+    """IDE Communicator acts on the front project, so --project must be it."""
+    wanted = _project_option(args)
+    if wanted is None:
+        return
+    front = _front_project_path(client)
+    if not _same_project_path(front, wanted):
+        raise XojoError(
+            "%s acts on the front project over IDE Communicator, and that is "
+            "%s, not %s.\nBring it to the front with '%s projects --select "
+            "TITLE', or open it." % (action, front or "one never saved",
+                                    wanted, INVOCATION))
+
+
 def cmd_status(args: argparse.Namespace, res: Result) -> None:
     started = time.monotonic()
     wall = time.time()
+    if agent_channel(args, res, find_project(), needs_project=False):
+        _set_timing(res, started, wall)
+        res.summary = "connected to the agent server of Xojo %s at %s" % (
+            res.ide.get("version") or "?", res.connection["endpoint"])
+        res.result = {"reachable": True}
+        return
     with connected(args, res, wall) as client:
         health_check(client, res)
     res.timing = {"started_at": _iso_utc(wall),
@@ -127,6 +171,44 @@ def cmd_version(args: argparse.Namespace, res: Result) -> None:
     res.command = "version"
     res.summary = res.ide.get("version") or "unknown"
     res.result = {"version": res.ide.get("version")}
+
+
+def _filter_severity(args: argparse.Namespace, res: Result) -> None:
+    wanted = {"errors": "error", "warnings": "warning"}.get(
+        getattr(args, "severity", "all"))
+    if wanted:
+        res.diagnostics = [d for d in res.diagnostics if d["severity"] == wanted]
+
+
+def _agent_reload_all(server: AgentServer) -> None:
+    """The IDE wants no debug app running while it reloads the project."""
+    server.call("StopApp")
+    server.call("ReloadProject")
+
+
+def _agent_analyze(args: argparse.Namespace, res: Result, server: AgentServer,
+                   fresh: bool) -> None:
+    """CompileProject answers at once; its outcome arrives as a file."""
+    if fresh:
+        _agent_reload_all(server)
+    answer_path = os.path.join(server.folder, AGENT_ERRORS_FILE)
+    discard_file(answer_path)
+    ceiling = getattr(args, "analyze_timeout", WORK_CEILING)
+    deadline = time.monotonic() + ceiling
+    server.call("CompileProject", ceiling=ceiling)
+    answer = read_answer(answer_path)
+    while answer is None:
+        if time.monotonic() >= deadline:
+            raise ReplyTimeout("%s did not appear within %.0fs of CompileProject"
+                               % (answer_path, ceiling))
+        time.sleep(AGENT_POLL)
+        answer = read_answer(answer_path)
+    discard_file(answer_path)
+    res.result = {"scope": "project", "item": None, "complete": True,
+                  "mechanism": "compile_project"}
+    apply_classification(res, compile_classification(answer),
+                         getattr(args, "warnings_as_errors", False))
+    _filter_severity(args, res)
 
 
 def cmd_analyze(args: argparse.Namespace, res: Result) -> None:
@@ -150,6 +232,12 @@ def cmd_analyze(args: argparse.Namespace, res: Result) -> None:
     session: Optional[Dict[str, Any]] = None
     started = time.monotonic()
     wall = time.time()
+    if not item:
+        server = _agent_for(args, res)
+        if server:
+            _agent_analyze(args, res, server, fresh=bool(path))
+            _set_timing(res, started, wall)
+            return
     with connected(args, res, wall) as client:
         health_check(client, res)
         opened = False
@@ -238,11 +326,7 @@ def cmd_analyze(args: argparse.Namespace, res: Result) -> None:
             d["id"] = "d%d" % n
         res.recount()
 
-    sev = getattr(args, "severity", "all")
-    if sev == "errors":
-        res.diagnostics = [d for d in res.diagnostics if d["severity"] == "error"]
-    elif sev == "warnings":
-        res.diagnostics = [d for d in res.diagnostics if d["severity"] == "warning"]
+    _filter_severity(args, res)
 
     if session is not None and not session["closed"]:
         # The bracket broke: the project stayed open, which must not read
@@ -595,6 +679,7 @@ def _simple(args: argparse.Namespace, res: Result, script: str, ok_summary: str,
         health_check(client, res)
         if needs_project:
             require_project(client, res, needs_project)
+            _check_front_project(args, client, needs_project)
         ex = client.exchange(script, ceiling=ceiling)
         parts = _judged_parts(client, ex)
     if len(parts) > 1:
@@ -610,7 +695,52 @@ def _simple(args: argparse.Namespace, res: Result, script: str, ok_summary: str,
         res.summary = ok_summary
 
 
+def _agent_run(args: argparse.Namespace, res: Result, server: AgentServer) -> None:
+    """RunProject answers when the app has launched or failed to compile.
+
+    A failed compile has left the errors file by then. A stop in the
+    debugger, even in the first line, writes the stack file a second later.
+    """
+    errors_path = os.path.join(server.folder, AGENT_ERRORS_FILE)
+    stack_path = os.path.join(server.folder, AGENT_STACK_FILE)
+    for path in (errors_path, stack_path):
+        discard_file(path)
+    server.call("RunProject", ceiling=BUILD_CEILING)
+    res.result = {"mechanism": "run_project", "stopped_by": None, "stack": []}
+    deadline = time.monotonic() + AGENT_RUN_SETTLE
+    while True:
+        failed = read_answer(errors_path)
+        if failed is not None:
+            discard_file(errors_path)
+            apply_classification(res, compile_classification(failed), False)
+            return
+        stopped = read_answer(stack_path)
+        if stopped is not None or time.monotonic() >= deadline:
+            break
+        time.sleep(AGENT_POLL)
+    if stopped is None:
+        res.summary = "project is running in the debugger"
+        return
+    # The file stays: ResumeApp and StopApp delete it.
+    stack = [f for f in stopped.get("stack") or [] if isinstance(f, dict)]
+    by = str(stopped.get("stoppedBy"))
+    res.result.update(stopped_by=by, stack=stack)
+    where = ("%s, line %s" % (stack[0].get("location"), stack[0].get("line"))
+             if stack else "an unknown place")
+    res.outcome = "stopped_in_debugger"
+    res.summary = sanitize("the app stopped at %s in %s" % (
+        "an exception" if by == "exception" else "a %s" % by, where))
+    if by == "exception":
+        res.ok, res.exit_code = False, EX_PROJECT_ERRORS
+
+
 def cmd_run(args: argparse.Namespace, res: Result) -> None:
+    server = _agent_for(args, res)
+    if server:
+        started, wall = time.monotonic(), time.time()
+        _agent_run(args, res, server)
+        _set_timing(res, started, wall)
+        return
     res.notes.append(note(Note.WARNINGS_NOT_REPORTED))
     # RunApp compiles before it launches, so it needs a build-sized ceiling.
     _simple(args, res, script_run(), "project is running in the debugger", "run",
@@ -618,7 +748,61 @@ def cmd_run(args: argparse.Namespace, res: Result) -> None:
 
 
 def cmd_stop(args: argparse.Namespace, res: Result) -> None:
-    _simple(args, res, script_stop(), "stopped the running project")
+    server = _agent_for(args, res)
+    if server:
+        started, wall = time.monotonic(), time.time()
+        reply = server.call("StopApp")
+        _set_timing(res, started, wall)
+        res.result = {"output": reply.get("message")}
+        res.summary = "stopped the running project"
+        return
+    _simple(args, res, script_stop(), "stopped the running project",
+            "stop" if getattr(args, "project", None) else None)
+
+
+def cmd_agent(args: argparse.Namespace, res: Result) -> None:
+    args = argparse.Namespace(**dict(vars(args), channel="agent"))
+    params: Dict[str, Any] = {}
+    for raw in args.agent_params:
+        name, sep, value = raw.partition("=")
+        if not sep or not name:
+            raise XojoError("%r is not NAME=VALUE" % raw)
+        params[name] = value
+    started, wall = time.monotonic(), time.time()
+    server = agent_channel(args, res, _project_option(args) or find_project(),
+                           needs_project=bool(args.agent_command))
+    commands = res.result.pop("commands")
+    if not args.agent_command:
+        res.result = {"commands": commands}
+        res.summary = "%d agent server commands" % len(commands)
+    else:
+        known = next((c for c in commands if isinstance(c, dict) and str(
+            c.get("name")).lower() == args.agent_command.lower()), None)
+        if known is None:
+            raise XojoError("the agent server has no command %r; run '%s agent' "
+                            "to list them" % (args.agent_command, INVOCATION))
+        name = known["name"]
+        reply = server.call(name, **params)
+        res.result = {"command": name, "message": reply.get("message"),
+                      "result": reply.get("result")}
+        res.summary = "%s done" % name
+    _set_timing(res, started, wall)
+
+
+def render_agent(res: Result, st: Style, out: Any) -> None:
+    for c in res.result.get("commands") or []:
+        print(st.bold(sanitize(str(c.get("name")))), file=out)
+        print("  %s" % sanitize(str(c.get("description") or "")), file=out)
+        for p in c.get("parameters") or []:
+            if isinstance(p, dict) and p.get("name") != "projectPath":
+                print("  %s: %s" % (sanitize(str(p.get("name"))),
+                                    sanitize(str(p.get("description") or ""))), file=out)
+    for key in ("message", "result"):
+        value = res.result.get(key)
+        for line in value if isinstance(value, list) else [value]:
+            if line not in (None, ""):
+                print(sanitize(line if isinstance(line, str) else str(line)), file=out)
+    render_human(res, st, out)
 
 
 def cmd_open(args: argparse.Namespace, res: Result) -> None:
@@ -812,7 +996,8 @@ def _reload_targets(path: Optional[str], items: Sequence[str],
         full = os.path.abspath(f)
         if same_file(path, full):
             targets.append({"item": None, "file": f, "xml_external": False,
-                            "build_automation": False, "manifest": True})
+                            "build_automation": False, "manifest": True,
+                            "bare": None})
             continue
         it = item_for_file(path, full, manifest)
         if it is None:
@@ -820,13 +1005,14 @@ def _reload_targets(path: Optional[str], items: Sequence[str],
                 "%s is not an item file of the front project %s.\n"
                 "Pass --item NAME, or reload the whole project with a plain "
                 "'reload --discard'." % (f, path))
-        targets.append({"item": it.nav_path, "file": f,
+        targets.append({"item": it.nav_path, "file": f, "bare": bare_name(it, manifest),
                         "xml_external": it.xml_external,
                         "build_automation": it.build_automation,
                         "manifest": False})
     for name in items:
         it = item_for_name(name, manifest)
         targets.append({"item": name, "file": None,
+                        "bare": bare_name(it, manifest) if it else name,
                         "xml_external": bool(it and it.xml_external),
                         "build_automation": bool(it and it.build_automation),
                         "manifest": False})
@@ -847,6 +1033,8 @@ def _fallback_reason(t: Dict[str, Any]) -> str:
         return "xml_external"
     if t["build_automation"]:
         return "build_automation"
+    if t["bare"] is None:
+        return "ambiguous_name"
     return "not_in_ide"
 
 
@@ -888,9 +1076,70 @@ def _close_and_reopen(client: Client, res: Result,
     return parts
 
 
+def _full_reload_targets(targets: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """The targets only a whole-project reload can pick up."""
+    return [t for t in targets if t["manifest"] or t["xml_external"]
+            or t["build_automation"]]
+
+
+def _reload_summary(mechanism: str, targets: List[Dict[str, Any]]) -> str:
+    if mechanism == "reload_project_item":
+        return ("reloaded %s from disk" % targets[0]["item"]
+                if len(targets) == 1
+                else "reloaded %d items from disk" % len(targets))
+    if mechanism == "reload_changed_files":
+        return "reloaded the changed files from disk"
+    return "reloaded the project from disk%s" % (
+        " (close and reopen)" if mechanism == "close_and_reopen" else "")
+
+
+def _agent_reload(res: Result, server: AgentServer, items: Sequence[str],
+                  files: Sequence[str]) -> None:
+    targets = _reload_targets(server.project, items, files)
+    full = _full_reload_targets(targets) or [
+        t for t in targets if t["bare"] is None]
+    missing: List[Dict[str, Any]] = []
+    if targets and not full:
+        for t in targets:
+            try:
+                # Unlike the IDE Script function, this takes no dotted path.
+                server.call("ReloadProjectItem", itemName=t["bare"])
+            except AgentCommandError as exc:
+                t["error"] = exc.reason
+                missing.append(t)
+        # As over IDE Communicator: an item the manifest on disk names is
+        # real, and only a whole-project reload can add it to the IDE's copy.
+        full = [t for t in missing if t["file"]]
+        missing = [t for t in missing if not t["file"]]
+    mechanism = "reload_project_item" if targets and not full else "reload_project"
+    if mechanism == "reload_project":
+        _agent_reload_all(server)
+        if full:
+            res.notes.append(note(Note.ITEM_RELOAD_FULL_FALLBACK, targets=[
+                {"item": t["item"], "file": t["file"],
+                 "reason": _fallback_reason(t)} for t in full]))
+    res.result = {
+        "output": None, "scope": "item" if targets else "project",
+        "item": targets[0]["item"] if targets else None,
+        "items": [{"item": t["item"], "file": t["file"],
+                   "xml_external": t["xml_external"], "manifest": t["manifest"],
+                   "reloaded": all(t is not m for m in missing)}
+                  for t in targets],
+        "mechanism": mechanism, "path": server.project}
+    if missing:
+        raise XojoError("not reloaded: %s" % "; ".join(
+            "%s (%s)" % (t["item"], t["error"]) for t in missing))
+    res.summary = _reload_summary(mechanism, targets)
+
+
 def cmd_reload(args: argparse.Namespace, res: Result) -> None:
     items = list(getattr(args, "item", None) or [])
     files = list(getattr(args, "file", None) or [])
+    changed = bool(getattr(args, "changed", False))
+    if changed and (items or files):
+        raise XojoError("--changed reloads whatever changed; drop --file and --item")
+    if changed and getattr(args, "channel", "ide") == "agent":
+        raise XojoError("the agent server cannot reload changed files; name them with --file")
     for flag, values in (("--item", items), ("--file", files)):
         if any(not v.strip() for v in values):
             # Same trap as analyze --item: an unset shell variable would
@@ -905,6 +1154,11 @@ def cmd_reload(args: argparse.Namespace, res: Result) -> None:
             "Pass --discard to confirm.")
     started = time.monotonic()
     wall = time.time()
+    server = None if changed else _agent_for(args, res, files)
+    if server:
+        _agent_reload(res, server, items, files)
+        _set_timing(res, started, wall)
+        return
     parts: List[Classification] = []
     missing: List[Dict[str, Any]] = []
     with connected(args, res, wall) as client:
@@ -915,15 +1169,20 @@ def cmd_reload(args: argparse.Namespace, res: Result) -> None:
             # IDE would reject either script as a compile error, so neither
             # is ever sent there; an unreadable version reply takes the
             # fallback too -- it works on every release.
-            supported = float(raw) >= RELOAD_MIN_XOJO_VERSION
+            version = float(raw)
         except ValueError:
-            supported = False
+            version = 0.0
+        supported = version >= RELOAD_MIN_XOJO_VERSION
+        if changed and version < RELOAD_CHANGED_MIN_XOJO_VERSION:
+            res.notes.append(note(Note.CHANGED_RELOAD_UNSUPPORTED,
+                                  ide_version=raw or None))
+            changed = False
         require_project(client, res, "reload")
+        _check_front_project(args, client, "reload")
         path = _front_project_path(client)
         res.project["path"] = path
         targets = _reload_targets(path, items, files)
-        full = [t for t in targets if t["manifest"] or t["xml_external"]
-                or t["build_automation"]]
+        full = _full_reload_targets(targets)
         if not supported:
             if not path:
                 raise XojoError(
@@ -934,6 +1193,10 @@ def cmd_reload(args: argparse.Namespace, res: Result) -> None:
             if targets:
                 res.notes.append(note(Note.ITEM_RELOAD_UNSUPPORTED,
                                       ide_version=raw or None))
+        elif changed:
+            parts = _judged_parts(client, client.exchange(
+                script_reload_changed(), claim_load_report=True))
+            mechanism = "reload_changed_files"
         elif not targets or full:
             parts = _judged_parts(client, client.exchange(
                 script_reload_project(), claim_load_report=True))
@@ -988,15 +1251,7 @@ def cmd_reload(args: argparse.Namespace, res: Result) -> None:
             "one of those with a plain 'reload --discard'."
             % (names, "it was" if len(missing) == 1 else "they were"))
     if res.ok and res.outcome in ("success", "open_errors"):
-        if mechanism == "reload_project_item":
-            res.summary = ("reloaded %s from disk" % targets[0]["item"]
-                           if len(targets) == 1 else
-                           "reloaded %d items from disk" % len(targets))
-        elif mechanism == "close_and_reopen":
-            res.summary = ("reloaded the front project from disk "
-                           "(close and reopen)")
-        else:
-            res.summary = "reloaded the front project from disk"
+        res.summary = _reload_summary(mechanism, targets)
         if res.outcome == "open_errors":
             res.summary += "; the load reported non-fatal issues"
 
@@ -1092,6 +1347,7 @@ __all__ = [
     "_simple",
     "_validated_project_path",
     "apply_classification",
+    "cmd_agent",
     "cmd_analyze",
     "cmd_build",
     "cmd_capture",
@@ -1106,6 +1362,7 @@ __all__ = [
     "cmd_stop",
     "cmd_targets",
     "cmd_version",
+    "render_agent",
     "render_projects",
     "render_targets",
     "reply_text",

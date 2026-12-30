@@ -126,6 +126,8 @@ RELOAD_KEEPER_FAILED = "__xojoctl_reload_keeper_failed__"
 # so the minimum is a float compare, not a string one.
 RELOAD_MIN_XOJO_VERSION = 2026.03
 RELOAD_MIN_XOJO_NAME = "2026r3"
+# ReloadChangedFiles followed in 2026r4.
+RELOAD_CHANGED_MIN_XOJO_VERSION = 2026.04
 
 # On Windows (and presumably Linux) the IDE QUITS when its last project
 # closes, so a close-and-reopen of the only open project kills the IDE
@@ -210,6 +212,7 @@ __all__ = [
     "PATIENT_PROBE",
     "ProtocolError",
     "RECV_CHUNK",
+    "RELOAD_CHANGED_MIN_XOJO_VERSION",
     "RELOAD_ITEM_MISSING",
     "RELOAD_KEEPER_FAILED",
     "RELOAD_MIN_XOJO_NAME",

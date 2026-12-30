@@ -126,6 +126,12 @@ def item_for_file(project_path: str, file_path: str,
     return None
 
 
+def bare_name(item: ManifestItem, items: List[ManifestItem]) -> Optional[str]:
+    """The item's own name, or None when another item shares it."""
+    same = [it for it in items if it.name.lower() == item.name.lower()]
+    return item.name if len(same) == 1 else None
+
+
 def item_for_name(name: str,
                   items: List[ManifestItem]) -> Optional[ManifestItem]:
     """The item an --item value names: its dotted path, else its bare name.
@@ -142,12 +148,15 @@ def item_for_name(name: str,
     for it in candidates:
         if it.name.lower() == wanted:
             return it
-    return None
+    # The IDE also accepts a path that starts part way down.
+    partial = [it for it in candidates if it.nav_path.lower().endswith("." + wanted)]
+    return partial[0] if len(partial) == 1 else None
 
 
 __all__ = [
     "ManifestItem",
     "XML_EXTERNAL_SUFFIX",
+    "bare_name",
     "item_for_file",
     "item_for_name",
     "load_manifest",
