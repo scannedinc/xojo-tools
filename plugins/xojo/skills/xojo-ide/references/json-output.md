@@ -59,22 +59,31 @@ The IDE's own shapes are awkward, so `xojoctl` normalizes them.
 - **`line` comes from the human `position` string.** It is null when `xojoctl` cannot establish it. It is never 0 and never a guess. `line_source` records where the number came from.
 - **`source_is_span` marks `source` as the exact region the IDE highlights.** That region can be incomplete on purpose. Note the unclosed parenthesis in the example above. Use it to draw a caret. Do not parse it.
 
-## Two `result` fields commands add
+## Which channel answered
+
+`connection.transport` is `"agent_server"` when the agent server answered, and `"unix"` or `"tcp"` for IDE Communicator. `raw.messages` then holds each HTTP reply, with `channel: "agent"`.
+
+## What `result` adds for some commands
 
 - **`analyze --project` adds `result.session`**: `{project, was_open, closed}`, plus `open_issues: true` when the project loaded with non-fatal complaints. `closed: false` means the bracketed session left the project open in the IDE — every such document also carries a `session_not_closed` note, and a clean analyze is promoted to exit 4. Do not edit project files on disk while `closed` is `false`.
 - **`reload` adds `result.mechanism`** and a few related fields.
-  - `result.mechanism` is one of three values:
+  - `result.mechanism` is one of four values:
     - `"reload_project_item"`: Xojo 2026r3's `ReloadProjectItem` reloaded just the named items.
     - `"reload_project"`: 2026r3's Reload Project reloaded the whole project.
     - `"close_and_reopen"`: the pre-2026r3 fallback.
+    - `"reload_changed_files"`: 2026r4's Reload Changed Files, for `--changed`.
   - `result.path` is the front project's path.
   - `result.scope` is `"item"` when you passed `--file` or `--item`, and `"project"` otherwise.
   - `result.items` lists one `{item, file, xml_external, manifest, reloaded}` per target. `item` is the dotted Navigator path that was sent, and `result.item` repeats the first one.
-  - Three notes explain a reload that did more than you asked for:
+  - Four notes explain a reload that did more than you asked for:
     - **`item_reload_unsupported`**: the IDE is older than 2026r3, so the whole project was reloaded. It carries `ide_version`.
-    - **`item_reload_full_fallback`**: some target could not be reloaded on its own, so the whole project was. Its `targets[].reason` gives why: `xml_external`, `manifest` (the `.xojo_project` was among the files), `build_automation` (the Build Automation file), or `not_in_ide` (the manifest on disk names an item the IDE's copy does not have yet).
+    - **`item_reload_full_fallback`**: some target could not be reloaded on its own, so the whole project was. Its `targets[].reason` gives why: `xml_external`, `manifest` (the `.xojo_project` was among the files), `build_automation` (the Build Automation file), `ambiguous_name` (two items share the name, and the agent server takes no path), or `not_in_ide` (the manifest on disk names an item the IDE's copy does not have yet).
+    - **`changed_reload_unsupported`**: `--changed` on an IDE older than 2026r4 reloaded the whole project. It carries `ide_version`.
     - **`reload_keeper_project`**: the fallback held a placeholder project open, because the IDE quits when its last project closes.
   - A Reload Project on a project saved by an older IDE comes back as `outcome: "open_errors"` with exit 0 and an `IDE Version Conflict` warning in `diagnostics`. This is the same result `open` gives for that project.
+
+- **`run` over the agent server adds `result.stopped_by` and `result.stack`** when the app stopped in the debugger, with `outcome: "stopped_in_debugger"`. A stop at a breakpoint exits 0, and one at an exception exits 1. A failed compile gives `project_errors` with the diagnostics.
+- **`agent` puts the server's answer in `result.message` and `result.result`**, or the list in `result.commands`.
 
 ## What `error` means
 

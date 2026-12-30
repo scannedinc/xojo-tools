@@ -2,35 +2,34 @@
 
 An agent has two edit paths: the disk (change the text-format project files, then make the IDE reload them) and IDE Script (change code and properties inside the running IDE). This page gives the rules for both, the failure modes, and which path each kind of change requires. Everything here was verified against Xojo 2026r2.1 on macOS. The 2026r3 reload commands were verified against the 2026r3 beta (build 68031) on Windows and against 2026r3.1 on macOS. The script commands are Xojo's own, documented in the `xojo` skill's mirror under `references/documentation/topics/build_automation/ide_scripting/`; read `project_commands.md` there for the full vocabulary.
 
-## First: is Agentic Mode in effect?
+## Agentic Mode does not change the rule
 
-Agentic Mode is in effect only when both of these are true:
+Agentic Mode is in effect when the running IDE is Xojo 2026r3 or later (`xojoctl version`) and the project's `.xojo_project` has `AgenticMode=True`. An older IDE ignores the key. The key records the mode as of the last save, so after the user turns the mode on or off, have them save before you read it.
 
-- The running IDE is Xojo 2026r3 or later. `xojoctl version` reports it.
-- The project's `.xojo_project` manifest has `AgenticMode=True`. An older IDE ignores the key.
+In this mode the IDE watches the project folder and reloads a changed file by itself. **Reload the file yourself anyway**, with `xojoctl reload --discard --file`, for three reasons, measured on Xojo 2026r4 on macOS:
 
-**The key records the mode as of the last save.** Turning the mode on or off takes effect in the IDE at once, but the manifest keeps the old value until the project is saved. After the user changes the mode, have them save before you read the key. Verified against Xojo 2026r3.1 on macOS, in both directions.
+- **It is late.** A compile sent right after an edit still saw the old code. An explicit reload takes effect before the command returns.
+- **It stops.** After any whole-project reload, the IDE reloads nothing by itself until it is relaunched, and it does not say so. The agent server's `ReloadProject`, the same command in an IDE Script, and the IDE's own reload after a manifest edit all have this effect. So does opening a project with `xojoctl open`. Turning the mode off and on again does not bring it back.
+- **An edit can be missed.** On 2026r3 (build 68087, Windows), one edit in eleven that was followed at once by a save was never picked up.
 
-When it is in effect, rely on it: edit the files on disk with the project open, and the IDE reloads each changed file itself within a few seconds. Do not run `xojoctl reload --discard` and do not close the project first; neither is needed, and both discard every unsaved change the user has. The editing rules for the mode are in the `xojo` skill's `references/xojo-file-formats/agentic-mode.md`.
+An explicit item reload worked in every one of those states. It discards what the automatic reload would have discarded anyway: unsaved changes to that item, and nothing else.
 
-**Have the user save in the IDE before you edit any project file.** The automatic reload discards unsaved changes too. Verified against Xojo 2026r3.1 on macOS:
+Two more behaviors to expect in this mode:
 
-- **A changed code file** replaces that item, including unsaved changes to it. Unsaved changes in other items stay.
-- **A changed manifest or Build Automation file** discards every unsaved change in the project, and an item that was never saved disappears. A new modification time alone is enough. For the manifest, the IDE does not prompt and Undo does not restore the changes.
+- **A changed manifest or Build Automation file reloads the whole project**, by itself or on request. That discards every unsaved change in the project, and an item that was never saved disappears. The IDE does not prompt, and Undo does not restore the changes. A new modification time alone is enough.
+- **A missing file raises a dialog.** When the manifest names a file that is not on disk, the IDE shows a Locate dialog, and no command gets an answer until someone closes it. Write a new item's file before its manifest row.
 
-Adding an item edits the manifest, so save before writing the new item's file. Do not save between a disk edit and its reload.
+**Have the user save in the IDE before you edit any project file.** Do not save between a disk edit and its reload.
 
-Three more behaviors to expect, observed on 2026r3 (build 68087) on Windows:
+### Adding an item
 
-- **An edit can be missed.** In one of eleven tries, an edit followed at once by a save was never picked up, and nothing reported it. If the IDE still has the old code after several seconds, run `xojoctl reload --discard --file` on that file. For a code file, it discards only what the automatic reload would have.
-- **A reload that finds a problem reports it unasked.** The IDE sends a `loadError` under the last tag the client sent, so it can appear in the diagnostics of a command that did not reload anything. A clean reload sends nothing.
-- **A missing file raises a dialog.** When the manifest names a file that is not on disk, the IDE shows a Locate dialog, and no `xojoctl` command gets an answer until someone closes it. This is why a new item's file is written before its manifest row.
+On Xojo 2026r4 or later in Agentic Mode, let the IDE add it: `xojoctl agent AddProjectItem 'sourceCode=Class Customer'`. The keywords are `Class`, `Module`, `Window`, `WebPage`, `Screen` and `Container`. The IDE writes the file and the manifest row, and saves the project, so reload your own edits first. Then edit the new file and reload it.
 
-In every other case, including any IDE before 2026r3, follow the rest of this page: the failure modes and the reload recipe below describe an IDE that is not in Agentic Mode.
+For an item in a folder, for any other kind of item, and in every other case, write the file, then its manifest row, then run `reload --discard --file` on the `.xojo_project`.
 
 ## The two silent failure modes
 
-Outside Agentic Mode, the IDE loads the whole project into memory and never watches the disk. Two mistakes therefore fail without any error:
+The IDE holds the whole project in memory, and outside Agentic Mode it never watches the disk. Two mistakes therefore fail without any error:
 
 1. **Edit without reload.** You edit a file on disk and run or analyze. The IDE uses its stale in-memory copy, and your change appears to have no effect. Nothing reports the staleness.
 2. **Save over disk edits.** You edit a file on disk, then the IDE saves (a `save` command, a build step that saves, or the user pressing Save). The IDE writes its stale in-memory copy over your edit and destroys it. Nothing reports the overwrite.
@@ -44,6 +43,8 @@ Before 2026r3, picking up disk edits always costs a close and a reopen, so the s
 For an analyze checkpoint there is one command that does the whole bracket: `xojoctl analyze --project PATH --discard` closes a stale open copy of PATH, opens it fresh from disk, analyzes, and closes without saving—the project is never open around your edits, only a copy of PATH itself is ever closed, and an exit of 4 means the bracket broke and the project is still open.
 
 ## The reload recipe
+
+The agent server and IDE Communicator reload the same way; `result.mechanism` in the JSON and the notes say what happened.
 
 After a batch of disk edits, name every file you changed:
 
@@ -60,6 +61,8 @@ How `reload` decides what to do:
 - **`--file PATH`** is resolved through the `.xojo_project` manifest on disk to the item's dotted Navigator path: `Utils.Customer` for a class in folder `Utils`, `Tools.Parser` for a class in module `Tools`. Pass the path of the file you edited; it may be relative. A file the manifest does not list is refused with exit 64.
 - **`--item NAME`** passes the name straight to `ReloadProjectItem`, which accepts the dotted path or the bare item name without regard to case. Slash-separated paths (`Utils/Customer`) are not found. Both flags repeat, and they can be mixed.
 - **External items in XML format are the exception.** `ReloadProjectItem` cannot reload an item made external as `.xojo_xml_code`. It returns False as if the item did not exist, and the IDE keeps its stale copy. When any target is one, `reload` runs one whole-project Reload Project instead, which does pick XML externals up. The `item_reload_full_fallback` note says so.
+- **Two items with the same name**, for example in two modules, cannot be told apart by the agent server, which takes the bare name only. `reload` then reloads the whole project, with the reason `ambiguous_name`. IDE Communicator takes the dotted path and has no such limit.
+- **`--changed`** runs the IDE's Reload Changed Files. Use it when you do not know which files changed, for example after a branch switch. It needs Xojo 2026r4 and always uses IDE Communicator. An older IDE reloads the whole project.
 - **An edited `.xojo_project`** means items may have been added, removed or moved, which only a whole-project reload picks up. Include the manifest in `--file` when you edited it, and `reload` falls back the same way. A `--file` whose item the IDE's copy of the project does not have yet (a new item you added to the manifest) also triggers the fallback.
 - **The Build Automation file** also needs a whole-project reload. `ReloadProjectItem` returns False for it.
 - **A mistyped `--item`** is an error (exit 64), after the other items were reloaded.

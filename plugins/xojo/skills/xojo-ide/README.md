@@ -28,6 +28,7 @@ fail 1 error, 2 warnings
 - Python 3.9 or later.
 - A running Xojo IDE on the same machine.
 - An IDE that speaks IDE Communicator protocol v2. `xojoctl` does not speak the older protocol v1, so IDEs that predate v2 cannot be driven. See [Protocol reference](references/protocol.md).
+- For the agent server: Xojo 2026r4 or later, and a project in Agentic Mode. Every other command works without it.
 - macOS or Linux. Windows works but is less tested. See [Platform support](references/platforms.md).
 
 `xojoctl` uses only the Python standard library. There is nothing to install.
@@ -105,7 +106,34 @@ The JSON result names which mechanism ran. A reload discards unsaved changes lik
 xojoctl reload --discard --file Utils/Customer.xojo_code --file wnMain.xojo_window
 ```
 
-A project in Agentic Mode (`AgenticMode=True` in the manifest, on Xojo 2026r3 or later) does not need a reload: the IDE reloads files changed on disk itself.
+When you do not know which files changed, for example after you switch branches, use `--changed`. It needs Xojo 2026r4.
+
+```sh
+xojoctl reload --discard --changed
+```
+
+A project in Agentic Mode needs the reload too. The IDE reloads changed files itself in that mode, but it can be late, and it stops after a whole-project reload.
+
+### Use the agent server
+
+Xojo 2026r4 has a second way in, the agent server, for projects in Agentic Mode. `xojoctl` uses it on its own for `status`, `version`, `reload`, `analyze`, `run` and `stop`, and uses IDE Communicator for everything else. Run these commands from the project's folder, or pass `--project PATH`. To choose yourself, pass `--channel agent` or `--channel ide`.
+
+Over this channel, `run` also tells you when the app fails to compile or stops in the debugger:
+
+```console
+$ xojoctl run
+ok the app stopped at a breakpoint in Beta.Greet, line 1
+```
+
+List what the server offers, or send one of its commands:
+
+```sh
+xojoctl agent
+xojoctl agent AddProjectItem 'sourceCode=Class Customer'
+xojoctl agent GetMessages startIndex=0
+```
+
+`xojoctl` never turns Agentic Mode on. Do that in the IDE, with File > Agentic Mode, and save the project.
 
 ### Analyze the project
 
