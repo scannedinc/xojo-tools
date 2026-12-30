@@ -85,7 +85,7 @@ PROJECT_EXTENSIONS = ["xojo_project", "rbvcp"]
 # The header keys and the settings keys of the manifest.
 PROJECT_KEYS = """
     Type RBProjectVersion MinIDEVersion OrigIDEVersion
-    AppCategory AppIcon AppMenuBar AppSpecificPassword
+    AgenticMode AppCategory AppIcon AppMenuBar AppSpecificPassword
     AutoIncrementVersionInformation BuildFlags BuildForAppStore
     BuildForPlayStore BuildLanguage Capabilities CopyRedistNextToWindowsEXE
     DarkMode DebuggerCommandLine DebugLanguage DefaultEncoding DefaultLayout
@@ -113,12 +113,12 @@ PROJECT_KEYS = """
 # boolean values, so that True and False stand out among the values.
 PROJECT_KINDS = """
     AppIcons AppleScript BuildSteps Class ColorAsset DesktopToolbar
-    DesktopWindow FileTypeSet Folder Interface iOSContainerControl
+    DesktopWindow FileTypeSet Folder Icon Interface iOSContainerControl
     iOSLaunchScreen iOSLayout iOSScreen iOSView LaunchImages Library MenuBar
     MobileContainer MobileScreen Module Movie MultiImage MySQLConnection
     NotificationCenter ODBCConnection Picture Plist PostgreSQLConnection
     RawData Report Sound SQLiteLocalConnection Toolbar WebContainer
-    WebSession WebStyle WebView Window Worker
+    WebSession WebStyle WebToolbar WebView Window Worker
     True False
 """.split()
 

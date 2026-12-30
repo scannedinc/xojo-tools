@@ -52,6 +52,7 @@
 			<string>com.barebones.bblm.keyword</string>
 			<key>Keywords</key>
 			<array>
+				<string>AgenticMode</string>
 				<string>AppCategory</string>
 				<string>AppIcon</string>
 				<string>AppMenuBar</string>
@@ -164,6 +165,7 @@
 				<string>False</string>
 				<string>FileTypeSet</string>
 				<string>Folder</string>
+				<string>Icon</string>
 				<string>Interface</string>
 				<string>iOSContainerControl</string>
 				<string>iOSLaunchScreen</string>
@@ -193,6 +195,7 @@
 				<string>WebContainer</string>
 				<string>WebSession</string>
 				<string>WebStyle</string>
+				<string>WebToolbar</string>
 				<string>WebView</string>
 				<string>Window</string>
 				<string>Worker</string>

@@ -403,6 +403,7 @@
 				<string>Dataset</string>
 				<string>DateInterval</string>
 				<string>DateTime</string>
+				<string>DBKit</string>
 				<string>DesktopApplication</string>
 				<string>DesktopApplicationMenuItem</string>
 				<string>DesktopBevelButton</string>
@@ -419,7 +420,9 @@
 				<string>DesktopDisplay</string>
 				<string>DesktopGrid</string>
 				<string>DesktopGroupBox</string>
+				<string>DesktopHapticFeedback</string>
 				<string>DesktopHTMLViewer</string>
+				<string>DesktopHTMLViewerPrintSettings</string>
 				<string>DesktopImageViewer</string>
 				<string>DesktopLabel</string>
 				<string>DesktopListBox</string>
@@ -449,6 +452,13 @@
 				<string>DesktopSegmentedButton</string>
 				<string>DesktopSeparator</string>
 				<string>DesktopSlider</string>
+				<string>DesktopStoreKit</string>
+				<string>DesktopTable</string>
+				<string>DesktopTableColumn</string>
+				<string>DesktopTableFrozenColumns</string>
+				<string>DesktopTableFrozenRows</string>
+				<string>DesktopTableRow</string>
+				<string>DesktopTableRowAction</string>
 				<string>DesktopTabPanel</string>
 				<string>DesktopTextArea</string>
 				<string>DesktopTextControl</string>
@@ -467,6 +477,7 @@
 				<string>DragItem</string>
 				<string>EasyTCPSocket</string>
 				<string>EasyUDPSocket</string>
+				<string>EditableTableDataSource</string>
 				<string>EmailAttachment</string>
 				<string>EmailHeaders</string>
 				<string>EmailMessage</string>
@@ -490,6 +501,7 @@
 				<string>GraphicsPath</string>
 				<string>GridDataSource</string>
 				<string>Group2D</string>
+				<string>HierarchicalTableDataSource</string>
 				<string>HTMLViewerException</string>
 				<string>IDispatch</string>
 				<string>IEnumVARIANT</string>
@@ -509,6 +521,7 @@
 				<string>iOSMobileTableDataSourceEditing</string>
 				<string>iOSMobileTableDataSourceIndex</string>
 				<string>iOSMobileTableDataSourceReordering</string>
+				<string>iOSMobileTableHierarchicalDataSource</string>
 				<string>iOSMobileTableRowAction</string>
 				<string>iOSMobileUserControl</string>
 				<string>iOSSplitContent</string>
@@ -553,6 +566,10 @@
 				<string>MobileContainer</string>
 				<string>MobileControl</string>
 				<string>MobileDateTimePicker</string>
+				<string>MobileDocumentPicker</string>
+				<string>MobileDocumentScanner</string>
+				<string>MobileDocumentViewer</string>
+				<string>MobileHapticFeedback</string>
 				<string>MobileHTMLViewer</string>
 				<string>MobileImagePicker</string>
 				<string>MobileImageViewer</string>
@@ -568,19 +585,29 @@
 				<string>MobilePDFViewer</string>
 				<string>MobilePopupMenu</string>
 				<string>MobilePopupMessage</string>
+				<string>MobilePrinterPicker</string>
 				<string>MobileProgressBar</string>
 				<string>MobileProgressWheel</string>
 				<string>MobileRectangle</string>
 				<string>MobileScreen</string>
 				<string>MobileScrollableArea</string>
+				<string>MobileSearchField</string>
 				<string>MobileSegment</string>
 				<string>MobileSegmentedButton</string>
 				<string>MobileSeparator</string>
 				<string>MobileSharingPanel</string>
 				<string>MobileSlider</string>
+				<string>MobileStoreKit</string>
 				<string>MobileSwitch</string>
+				<string>MobileTable</string>
 				<string>MobileTableCellData</string>
 				<string>MobileTableCustomCell</string>
+				<string>MobileTableDataSource</string>
+				<string>MobileTableDataSourceEditing</string>
+				<string>MobileTableDataSourceIndex</string>
+				<string>MobileTableDataSourceReordering</string>
+				<string>MobileTableHierarchicalDataSource</string>
+				<string>MobileTableRowAction</string>
 				<string>MobileTabPanel</string>
 				<string>MobileTextArea</string>
 				<string>MobileTextControl</string>
@@ -714,6 +741,7 @@
 				<string>Size</string>
 				<string>SMTPSecureSocket</string>
 				<string>SocketCore</string>
+				<string>SortableTableDataSource</string>
 				<string>Sound</string>
 				<string>SpecialFolder</string>
 				<string>SpotlightException</string>
@@ -732,6 +760,7 @@
 				<string>StyledTextPrinter</string>
 				<string>StyleRun</string>
 				<string>System</string>
+				<string>TableDataSource</string>
 				<string>TCPSocket</string>
 				<string>TextAlignments</string>
 				<string>TextConverter</string>
