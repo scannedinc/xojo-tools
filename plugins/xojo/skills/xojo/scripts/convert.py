@@ -74,12 +74,13 @@ EXPLICIT_ENUM = re.compile(r"^\s*(\d+)\.\s")
 #   "This item was deprecated in version 2021r3. Please use X as a replacement."
 #   "This item was deprecated in version 2019r2. There is no replacement."
 #   "This item was deprecated."
-DEPRECATION = re.compile(r"(?:was|is|has been) deprecated", re.I)
+# A page that covers several overloads says "These items were" instead.
+DEPRECATION = re.compile(r"(?:was|were|is|are|has been|have been) deprecated", re.I)
 DEPRECATED_VERSION = re.compile(
-    r"(?:was|is|has been) (?:deprecated|removed)(?: in)?(?: version| Xojo)?\s+([0-9][0-9r.]*?)\.?(?:\s|$)"
+    r"(?:was|were|is|are|has been|have been) (?:deprecated|removed)(?: in)?(?: version| Xojo)?\s+([0-9][0-9r.]*?)\.?(?:\s|$)"
 )
 # The replacement comes from the deprecation notice and only from it: the
-# "Please use"/"Use" must follow the notice wording ("was/is/has been
+# "Please use"/"Use" must follow the notice wording ("was/were/is/has been
 # deprecated") inside the same paragraph, or ordinary "Use this event to
 # ..." advice in a member body would be harvested as a replacement. The
 # verb is required so the bare word deprecated inside a :doc: role target
@@ -89,7 +90,7 @@ DEPRECATED_VERSION = re.compile(
 # that stop the lazy match runs on until the next "as a replacement"
 # anywhere in the page and swallows whole sentences.
 DEPRECATED_REPLACEMENT = re.compile(
-    r"(?:was|is|has been) (?:deprecated|removed)\b"
+    r"(?:was|were|is|are|has been|have been) (?:deprecated|removed)\b"
     r"(?:(?!\n[ \t]*\n).){0,120}?(?:Please use|Use)\s+(.+?)"
     r"(?:\s+(?:as a replacement|in place of|instead\b)|(?=\.(?:\s|$))|\s*(?=\n[ \t]*\n))",
     re.S,

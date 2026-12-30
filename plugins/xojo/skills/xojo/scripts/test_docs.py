@@ -39,6 +39,7 @@ import zlib
 from unittest import mock
 
 import archive
+import convert
 import docs
 from helptext import nonneg_float
 
@@ -313,6 +314,16 @@ class RunBuildPruneGateTests(unittest.TestCase):
 
         self.assertEqual(self.build(), 0)
         self.assertIn("Done.", self.out.getvalue())
+
+
+class DeprecationTests(unittest.TestCase):
+    def test_singular_and_plural_notices(self):
+        for subject in ("This item was", "These items were"):
+            with self.subTest(subject):
+                text = (subject + " deprecated in version 2026r4. Please use "
+                        ":ref:`WebMenuItem.AddMenu<webmenuitem.addmenu>` as a replacement.")
+                self.assertTrue(convert.DEPRECATION.search(text))
+                self.assertEqual(convert.deprecation(text), ("2026r4", "WebMenuItem.AddMenu"))
 
 
 class ArchiveDownloadTests(unittest.TestCase):
