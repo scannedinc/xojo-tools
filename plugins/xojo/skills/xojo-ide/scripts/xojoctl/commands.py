@@ -695,7 +695,7 @@ def _simple(args: argparse.Namespace, res: Result, script: str, ok_summary: str,
         res.summary = ok_summary
 
 
-def _agent_run(args: argparse.Namespace, res: Result, server: AgentServer) -> None:
+def _agent_run(res: Result, server: AgentServer) -> None:
     """RunProject answers when the app has launched or failed to compile.
 
     A failed compile has left the errors file by then. A stop in the
@@ -738,7 +738,7 @@ def cmd_run(args: argparse.Namespace, res: Result) -> None:
     server = _agent_for(args, res)
     if server:
         started, wall = time.monotonic(), time.time()
-        _agent_run(args, res, server)
+        _agent_run(res, server)
         _set_timing(res, started, wall)
         return
     res.notes.append(note(Note.WARNINGS_NOT_REPORTED))
