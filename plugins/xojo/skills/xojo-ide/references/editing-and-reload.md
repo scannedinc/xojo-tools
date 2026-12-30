@@ -9,7 +9,7 @@ Agentic Mode is in effect when the running IDE is Xojo 2026r3 or later (`xojoctl
 In this mode the IDE watches the project folder and reloads a changed file by itself. **Reload the file yourself anyway**, with `xojoctl reload --discard --file`, for three reasons, measured on Xojo 2026r4 on macOS:
 
 - **It is late.** A compile sent right after an edit still saw the old code. An explicit reload takes effect before the command returns.
-- **It stops.** After any whole-project reload, the IDE reloads nothing by itself until it is relaunched, and it does not say so. The agent server's `ReloadProject`, the same command in an IDE Script, and the IDE's own reload after a manifest edit all have this effect. So does opening a project with `xojoctl open`. Turning the mode off and on again does not bring it back.
+- **It stops.** After any whole-project reload, the IDE reloads nothing by itself until it is relaunched, and it does not say so. The agent server's `ReloadProject`, the same command in an IDE Script, and the IDE's own reload after a manifest edit all have this effect. So does opening a project with `xojoctl open`. Turning the mode off and on again does not bring it back. Xojo 2026r3.1 did not have this problem in the same test.
 - **An edit can be missed.** On 2026r3 (build 68087, Windows), one edit in eleven that was followed at once by a save was never picked up.
 
 An explicit item reload worked in every one of those states. It discards what the automatic reload would have discarded anyway: unsaved changes to that item, and nothing else.

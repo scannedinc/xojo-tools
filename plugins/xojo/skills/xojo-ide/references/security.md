@@ -28,3 +28,11 @@ The credential check fails open. If a platform does not expose the information, 
 ## What the IDE prints is not trusted text
 
 Everything in a reply is controlled by the IDE and the project, and it ends up in your terminal. Before printing, `xojoctl` removes escape sequences, control characters, and the bidirectional overrides that can visually rewrite a line. The JSON keeps the original text exactly.
+
+## The agent server
+
+The agent server of Xojo 2026r4 listens on `localhost` only, and asks for no password. Any program on the computer can send it commands: compile, run, reload, and add or remove project items. It offers no command that runs an IDE Script.
+
+`xojoctl` always connects to `localhost`. It takes only the port number from `XojoAgentServer.json`, because that file can arrive with someone else's project. When it looks for the project by itself, it stops at the first folder that another user owns.
+
+`xojoctl` does not check which user's program answers on the port, as it does for the IDE Communicator socket. On a computer you share with people you do not trust, pass `--channel ide`.

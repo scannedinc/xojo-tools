@@ -2234,7 +2234,8 @@ def test_agent_server() -> None:
         for path in (alpha, xml):
             open(path, "w").close()
         manifest("True")
-        mock.write("XojoAgentServer.json", {"port": 1, "baseURL": mock.url})
+        address = {"port": mock.server.server_address[1], "baseURL": mock.url}
+        mock.write("XojoAgentServer.json", address)
         os.chdir(folder)
 
         check("the project around the working directory is found",
@@ -2363,12 +2364,23 @@ def test_agent_server() -> None:
               (X.EX_USAGE, True, []))
 
         manifest("True")
-        mock.write("XojoAgentServer.json", {"baseURL": "http://example.com:80/xojo"})
-        code, doc = run("stop")
-        check("an address on another computer is refused",
-              (code, "not an address on this computer" in doc["error"]["message"]),
-              (X.EX_USAGE, True))
-        mock.write("XojoAgentServer.json", {"baseURL": "http://localhost:9/xojo"})
+        mock.write("XojoAgentServer.json", dict(
+            address, baseURL="http://example.com:80/admin"))
+        check("only the port is taken from the address file",
+              X.agent_url(project), mock.url)
+        for port in ("80", True, 0, 70000, None):
+            mock.write("XojoAgentServer.json", {"port": port})
+            check("a port of %r is ignored" % (port,), X.agent_url(project),
+                  "http://localhost:9/xojo")
+        if not X.IS_WINDOWS:
+            uid = os.getuid
+            os.getuid = lambda: uid() + 1
+            try:
+                check("a folder another user owns names no project",
+                      X.find_project(), None)
+            finally:
+                os.getuid = uid
+        mock.write("XojoAgentServer.json", {"port": 9})
         code, _ = run("stop")
         check("no server falls back to IDE Communicator", code, X.EX_CONNECT)
         code, doc = run("stop", "--channel", "agent")

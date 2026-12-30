@@ -14,9 +14,9 @@ manifest already says AgenticMode=True is ever sent here.
 Measured on 2026r4 (build 68849), macOS:
 - ReloadProjectItem takes an item's bare name only, for an item in a folder
   or a module too. Any path is refused with HTTP 400.
-- The IDE reloads a changed file by itself only until it loads a project a
-  second time. Opening, reopening or reloading any project ends that until
-  the IDE is relaunched, so nothing here relies on it.
+- The IDE stops reloading changed files by itself after any whole-project
+  reload, and after a project is opened over IDE Communicator, until it is
+  relaunched. Nothing here relies on it.
 - XojoAgentServer.json appears with the first command, not when the project
   opens.
 """
@@ -80,10 +80,22 @@ def _manifests_in(folder: str) -> List[str]:
 
 
 def _ancestors(folder: str) -> List[str]:
-    out = [folder]
-    while os.path.dirname(out[-1]) != out[-1]:
-        out.append(os.path.dirname(out[-1]))
-    return out
+    """FOLDER and the folders above it, up to the first another user owns.
+
+    A shared folder such as /tmp must not decide which project is meant.
+    """
+    out: List[str] = []
+    while True:
+        try:
+            foreign = not IS_WINDOWS and os.stat(folder).st_uid != os.getuid()
+        except OSError:
+            foreign = True
+        if foreign:
+            return out
+        out.append(folder)
+        if os.path.dirname(folder) == folder:
+            return out
+        folder = os.path.dirname(folder)
 
 
 def find_project(files: Sequence[str] = (), start: Optional[str] = None) -> Optional[str]:
@@ -140,31 +152,21 @@ def is_agentic(project: Optional[str]) -> bool:
 
 
 def agent_url(project: Optional[str]) -> str:
-    """The address the IDE wrote beside the manifest, else the default.
+    """The agent server's address, on this computer whatever the file says.
 
-    The file can arrive with someone else's project, so an address off this
-    computer is refused.
+    XojoAgentServer.json can arrive with someone else's project, so only its
+    port is used, never the host or path in its baseURL.
     """
-    if not project:
-        return AGENT_DEFAULT_URL
-    path = os.path.join(os.path.dirname(project), AGENT_ADDRESS_FILE)
-    try:
-        with open(path, "r", encoding="utf-8-sig") as fh:
-            url = json.load(fh).get("baseURL")
-    except (OSError, ValueError, AttributeError):
-        return AGENT_DEFAULT_URL
-    if not isinstance(url, str) or not url:
-        return AGENT_DEFAULT_URL
-    try:
-        parts = urlsplit(url)
-        local = (parts.scheme == "http" and parts.port
-                 and parts.hostname in ("localhost", "127.0.0.1", "::1"))
-    except ValueError:
-        local = False
-    if not local:
-        raise XojoError("%s names %r, which is not an address on this "
-                        "computer" % (path, url))
-    return url.rstrip("/")
+    if project:
+        path = os.path.join(os.path.dirname(project), AGENT_ADDRESS_FILE)
+        try:
+            with open(path, "r", encoding="utf-8-sig") as fh:
+                port = json.load(fh).get("port")
+        except (OSError, ValueError, AttributeError):
+            port = None
+        if type(port) is int and 1 <= port <= 65535:
+            return "http://localhost:%d/xojo" % port
+    return AGENT_DEFAULT_URL
 
 
 class AgentServer:
