@@ -189,7 +189,7 @@ Xojo has three project formats: Xojo Project, Xojo Binary Project, and Xojo XML 
 
 **Before you read or edit any `.xojo_*` file, read the format reference for that file.** `references/xojo-file-formats/index.md` names the right document for each extension and states the safety rules for generators and editors. Start with `shared-text-grammar.md` for the `#tag` and `Begin`/`End` syntax that most formats share. The official overview is `references/documentation/getting_started/using_the_ide/project_file_information.md`.
 
-Xojo has five project types: Desktop, Console, Web, iOS, and Android. Assume a desktop project unless the user or the project indicates a different type. Blank starter projects of all five types are in `references/projects/`.
+Xojo has five project types: Desktop, Console, Web, iOS, and Android. Assume a desktop project unless the user or the project indicates a different type. Blank starter projects of all five types are in `references/projects/`. For a working example of a control in a layout, look in Xojo's own reference projects, <https://github.com/xojo/XojoProjectFormatReference>: they hold nearly every control of each project type in text format. Check the matching sample there before you write a control block by hand.
 
 ## Writing code
 
