@@ -10,11 +10,11 @@
 #   chmod +x /path/to/project/.git/hooks/pre-commit
 #
 # The default below finds xojo_lint.py inside the installed Claude Code
-# plugin. The version directory in that path changes on upgrade, so a glob
-# resolves it; it assumes a single cached plugin version. For any other
-# install, export XOJO_LINT or set it here.
+# plugin. An upgrade adds a version directory beside the old one, so the
+# newest directory is used. For any other install, export XOJO_LINT or set
+# it here.
 
-[ -n "${XOJO_LINT:-}" ] || XOJO_LINT=$(set -- "$HOME"/.claude/plugins/cache/xojo-tools/xojo/*/skills/xojo-lint/scripts/xojo_lint.py; echo "$1")
+[ -n "${XOJO_LINT:-}" ] || XOJO_LINT=$(ls -t "$HOME"/.claude/plugins/cache/xojo-tools/xojo/*/skills/xojo-lint/scripts/xojo_lint.py 2>/dev/null | head -n 1)
 [ -f "$XOJO_LINT" ] || {
     echo "pre-commit: xojo_lint.py not found; export XOJO_LINT or set it in this hook." >&2
     exit 1

@@ -20,7 +20,7 @@ The checker validates UTF-8 text containers, `#tag` and designer `Begin`/`End` s
 
 Output uses the editor-friendly `path:line:column: severity CODE message` form. Diagnostic codes are grouped by container: `XJC` common text, `XJT` tagged regions, `XJB` designer blocks, `XJP` project manifests, `XJR` resources, `XJU` UI state, `XJL` libraries, and `XJF` formatting.
 
-Unknown properties, keys, and tag kinds are accepted, so a newer IDE can extend the formats without this tool calling that corruption. A project version newer than the tool's knowledge gets a warning, not a failure. Xojo Binary Project and Xojo XML Project files are not parsed: the tool skips them, and names them only with `--warn-unknown`.
+Unknown properties, keys, and tag kinds are accepted, so a newer IDE can extend the formats without this tool calling that corruption. A project version newer than the tool's knowledge gets a notice, which never fails the run. Xojo Binary Project and Xojo XML Project files are not parsed: the tool skips them, and names them only with `--warn-unknown`.
 
 ## What `format` changes
 

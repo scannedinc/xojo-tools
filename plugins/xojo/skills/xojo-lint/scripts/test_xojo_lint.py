@@ -96,7 +96,7 @@ class XojoLintTests(unittest.TestCase):
             codes = {item.code for item in self.validate(path)}
             self.assertIn("XJT002", codes)
 
-    def test_future_project_version_warns_but_unknown_key_is_valid(self) -> None:
+    def test_future_project_version_is_a_notice_and_unknown_key_is_valid(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "Future.xojo_project"
             path.write_text(
@@ -107,7 +107,46 @@ class XojoLintTests(unittest.TestCase):
             )
             diagnostics = self.validate(path)
             self.assertEqual([item.code for item in diagnostics], ["XJP102"])
-            self.assertEqual(diagnostics[0].severity, "warning")
+            # A new Xojo release must not fail --warnings-as-errors.
+            self.assertEqual(diagnostics[0].severity, "notice")
+
+    def test_web_layout_breakpoints_are_known_and_left_alone(self) -> None:
+        text = (
+            "#tag WebPage\n"
+            "Begin WebPage WebPage1\n"
+            "   Height          =   400\n"
+            "   Begin WebButton Button1\n"
+            "      Left            =   20\n"
+            "   End\n"
+            "End\n"
+            "#tag EndWebPage\n"
+            "\n"
+            "#tag Breakpoints\n"
+            "\tBegin Breakpoint 1024\n"
+            "\t\tBegin Button1\n"
+            "\t\t\tLeft            =   380\n"
+            "\t\t\tLockLeft        =   False\n"
+            "\t\tEnd\n"
+            "\tEnd\n"
+            "\tBegin Breakpoint 576\n"
+            "\t\tHeight          =   700\n"
+            "\t\tBegin Arr(1)\n"
+            "\t\t\tLeft            =   10\n"
+            "\t\tEnd\n"
+            "\tEnd\n"
+            "#tag EndBreakpoints\n"
+            "\n"
+            "#tag WindowCode\n"
+            "#tag EndWindowCode\n"
+            "\n"
+            "#tag ViewBehavior\n"
+            "#tag EndViewBehavior\n"
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "WebPage1.xojo_code"
+            path.write_text(text, encoding="utf-8")
+            self.assertEqual(self.validate(path, warn_unknown=True), [])
+            self.assertEqual(xojo_lint.main(["format", "--check", str(path)]), 0)
 
     def test_a_project_saved_by_2026r3_1_is_known(self) -> None:
         with tempfile.TemporaryDirectory() as folder:

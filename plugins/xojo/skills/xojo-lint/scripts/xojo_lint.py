@@ -26,7 +26,7 @@ from typing import Iterable, Iterator, Sequence
 from helptext import HelpConfig, HelpfulParser, help_theme
 
 
-KNOWN_PROJECT_VERSION = Decimal("2026.031")
+KNOWN_PROJECT_VERSION = Decimal("2026.04")
 KNOWN_PROJECT_TYPES = {"Console", "Desktop", "Mobile", "Web", "Web2", "iOS"}
 
 LINT_PROG = "python3 scripts/xojo_lint.py"
@@ -136,6 +136,8 @@ EXPECTED_OUTER_TAGS = {
 }
 
 KNOWN_TAG_KINDS = {
+    # Web layout breakpoints, written by Xojo 2026r4 and later.
+    "Breakpoints",
     "BuildAutomation",
     "Class",
     "Color",
@@ -844,7 +846,7 @@ def validate_project(
                         f"project version {project_version} is newer than validator knowledge "
                         f"{KNOWN_PROJECT_VERSION}; unknown additions are accepted",
                         line=version_line,
-                        severity="warning",
+                        severity="notice",
                     )
                 )
 
