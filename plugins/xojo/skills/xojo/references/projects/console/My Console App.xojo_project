@@ -1,5 +1,5 @@
 Type=Console
-RBProjectVersion=2026.021
+RBProjectVersion=2026.04
 MinIDEVersion=20070100
 OrigIDEVersion=20260201
 Class=App;App.xojo_code;&h0000000013AF37FF;&h0000000000000000;false
@@ -46,3 +46,4 @@ OptimizationLevel=0
 WindowsVersions=
 WindowsRunAs=0
 MacOSMinimumVersion=
+AgenticMode=False

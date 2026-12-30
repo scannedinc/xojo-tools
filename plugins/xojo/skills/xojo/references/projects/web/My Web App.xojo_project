@@ -1,5 +1,5 @@
 Type=Web2
-RBProjectVersion=2026.021
+RBProjectVersion=2026.04
 MinIDEVersion=20200200
 OrigIDEVersion=20260201
 Class=App;App.xojo_code;&h00000000752A3FFF;&h0000000000000000;false
@@ -60,3 +60,4 @@ OptimizationLevel=0
 WindowsVersions=
 WindowsRunAs=0
 MacOSMinimumVersion=
+AgenticMode=False

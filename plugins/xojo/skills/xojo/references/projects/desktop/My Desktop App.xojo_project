@@ -1,5 +1,5 @@
 Type=Desktop
-RBProjectVersion=2026.021
+RBProjectVersion=2026.04
 MinIDEVersion=20210300
 OrigIDEVersion=20260201
 Class=App;App.xojo_code;&h000000000968A7FF;&h0000000000000000;false
@@ -57,3 +57,4 @@ PlistEntries={"root":""}
 AppCategory=
 AppSpecificPassword=
 MacUICompatibilityMode=False
+AgenticMode=False

@@ -4,6 +4,7 @@ Begin Menu MainMenuBar
       SpecialMenu = 0
       Index = -2147483648
       Text = "&File"
+      Symbol = ""
       AutoEnabled = True
       AutoEnable = True
       Visible = True
@@ -11,6 +12,7 @@ Begin Menu MainMenuBar
          SpecialMenu = 0
          Index = -2147483648
          Text = "#App.kFileQuit"
+         Symbol = ""
          ShortcutKey = "#App.kFileQuitShortcut"
          Shortcut = "#App.kFileQuitShortcut"
          AutoEnabled = True
@@ -22,6 +24,7 @@ Begin Menu MainMenuBar
       SpecialMenu = 0
       Index = -2147483648
       Text = "&Edit"
+      Symbol = ""
       AutoEnabled = True
       AutoEnable = True
       Visible = True
@@ -29,6 +32,7 @@ Begin Menu MainMenuBar
          SpecialMenu = 0
          Index = -2147483648
          Text = "&Undo"
+         Symbol = ""
          ShortcutKey = "Z"
          Shortcut = "Cmd+Z"
          MenuModifier = True
@@ -40,6 +44,7 @@ Begin Menu MainMenuBar
          SpecialMenu = 0
          Index = -2147483648
          Text = "-"
+         Symbol = ""
          AutoEnabled = True
          AutoEnable = True
          Visible = True
@@ -48,6 +53,7 @@ Begin Menu MainMenuBar
          SpecialMenu = 0
          Index = -2147483648
          Text = "Cu&t"
+         Symbol = ""
          ShortcutKey = "X"
          Shortcut = "Cmd+X"
          MenuModifier = True
@@ -59,6 +65,7 @@ Begin Menu MainMenuBar
          SpecialMenu = 0
          Index = -2147483648
          Text = "&Copy"
+         Symbol = ""
          ShortcutKey = "C"
          Shortcut = "Cmd+C"
          MenuModifier = True
@@ -70,6 +77,7 @@ Begin Menu MainMenuBar
          SpecialMenu = 0
          Index = -2147483648
          Text = "&Paste"
+         Symbol = ""
          ShortcutKey = "V"
          Shortcut = "Cmd+V"
          MenuModifier = True
@@ -81,6 +89,7 @@ Begin Menu MainMenuBar
          SpecialMenu = 0
          Index = -2147483648
          Text = "#App.kEditClear"
+         Symbol = ""
          AutoEnabled = True
          AutoEnable = True
          Visible = True
@@ -89,6 +98,7 @@ Begin Menu MainMenuBar
          SpecialMenu = 0
          Index = -2147483648
          Text = "-"
+         Symbol = ""
          AutoEnabled = True
          AutoEnable = True
          Visible = True
@@ -97,6 +107,7 @@ Begin Menu MainMenuBar
          SpecialMenu = 0
          Index = -2147483648
          Text = "Select &All"
+         Symbol = ""
          ShortcutKey = "A"
          Shortcut = "Cmd+A"
          MenuModifier = True
@@ -109,6 +120,7 @@ Begin Menu MainMenuBar
       SpecialMenu = 0
       Index = -2147483648
       Text = "Window"
+      Symbol = ""
       AutoEnabled = True
       AutoEnable = True
       Visible = True
@@ -117,6 +129,7 @@ Begin Menu MainMenuBar
       SpecialMenu = 0
       Index = -2147483648
       Text = "&Help"
+      Symbol = ""
       AutoEnabled = True
       AutoEnable = True
       Visible = True

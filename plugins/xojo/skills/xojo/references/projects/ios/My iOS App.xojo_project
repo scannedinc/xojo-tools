@@ -1,5 +1,5 @@
 Type=iOS
-RBProjectVersion=2026.021
+RBProjectVersion=2026.04
 MinIDEVersion=20140300
 OrigIDEVersion=20260201
 Class=App;App.xojo_code;&h000000005F0987FF;&h0000000000000000;false
@@ -56,3 +56,4 @@ MacOSMinimumVersion=
 PlistEntries={"root":""}
 iOSMinimumVersion=
 iOSUICompatibilityMode=False
+AgenticMode=False

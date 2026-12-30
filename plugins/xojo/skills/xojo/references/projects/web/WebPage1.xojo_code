@@ -1,11 +1,13 @@
 #tag WebPage
 Begin WebPage WebPage1
    AllowTabOrderWrap=   True
+   BackgroundColor =   &c000000FF
    Compatibility   =   ""
    ControlCount    =   0
    ControlID       =   ""
    CSSClasses      =   ""
    Enabled         =   False
+   HasBackgroundColor=   False
    Height          =   400
    ImplicitInstance=   True
    Index           =   -2147483648
@@ -20,8 +22,8 @@ Begin WebPage WebPage1
    LockRight       =   False
    LockTop         =   True
    LockVertical    =   False
-   MinimumHeight   =   400
-   MinimumWidth    =   600
+   MinimumHeight   =   64
+   MinimumWidth    =   64
    PanelIndex      =   0
    ScaleFactor     =   0.0
    TabIndex        =   0
