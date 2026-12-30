@@ -7,7 +7,7 @@ A plugin for [Claude Code](https://claude.com/claude-code) and [Codex](https://o
 The plugin contains five Agent Skills:
 
 | Skill&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | What it does |
-| --- | --- |
+| :--- | :--- |
 | [`xojo`](plugins/xojo/skills/xojo/) | Turns the official Xojo documentation into a local, searchable Markdown tree with symbol indexes. One `grep` finds any class, property, method, or event, so the agent looks facts up instead of recalling them. Also teaches the agent the Xojo project file formats and the house rules for writing Xojo code. |
 | [`xojo-mbs`](plugins/xojo/skills/xojo-mbs/) | Does the same for the documentation of the indispensable MBS Xojo Plugins from Monkeybread Software: a local Markdown tree with indexes of every plugin class, member, and global function, with the plugin, platforms, and deprecation replacement recorded per member. |
 | [`xojo-ide`](plugins/xojo/skills/xojo-ide/) | Drives a running Xojo IDE from the command line with the bundled `xojoctl` tool: open, analyze, build, run, and script, with JSON output for automation. |
