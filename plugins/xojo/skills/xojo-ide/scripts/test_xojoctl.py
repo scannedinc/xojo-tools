@@ -302,6 +302,26 @@ def test_normalization() -> None:
     check("a nested warning is not announced as an error", d["severity"], "warning")
 
 
+def test_spans() -> None:
+    """Spans as Xojo 2026r4 wrote them, in characters of the line."""
+    print("\nspans")
+    for label, code, start, length, want in (
+            ("plain", "n = own.ListCount + box.ListCount", 24, 9, (24, "ListCount")),
+            ("bytes, not characters", 'Dim s As String = "caf\u00e9" + Str(box.ListCount)',
+             36, 9, (35, "ListCount")),
+            ("a four-byte character", 'Dim t As String = "\U0001f600" + Str(box.ListCount)',
+             35, 9, (32, "ListCount")),
+            ("-1 is the start of the line", 'box.InsertRow 1, "x"', -1, 21,
+             (0, 'box.InsertRow 1, "x"')),
+            ("nothing marked", "Var y As Integer", -1, 0, None),
+            ("past the end", "short", 3, 9, None),
+            ("inside a character", "\u00e9", 1, 1, None)):
+        got = X.span_of({"code": code, "matchStart": start, "matchLength": length})
+        check("span: %s" % label, got and (
+            got["start"], code[got["start"]:got["start"] + got["length"]]), want)
+    check("span: absent fields", X.span_of({}), None)
+
+
 def test_targets() -> None:
     print("\nbuild targets")
     check("by name", X.resolve_target("darwin-arm64").value, 24)
@@ -1532,6 +1552,7 @@ def test_analyze_session() -> None:
     """
     print("\nanalyze --project (bracketed session)")
     ide = MockIDE()
+    old_analyze, old_wait = X.script_analyze_project, X.AGENT_ANSWER_WAIT
     old_open = X.open_client
 
     def fake_open(args, res):
@@ -1609,17 +1630,65 @@ def test_analyze_session() -> None:
         check("session: the broken bracket carries its note",
               any(n["code"] == "session_not_closed" for n in res.notes), True)
         ide.window_count, ide.front_path = 0, None
-        old_analyze = X.script_analyze_project
         set_global("script_analyze_project", lambda: "Print DIRTY")
         res = run(project=proj, discard=True)
         check("session: a failing analyze keeps its exit but carries the note",
               (res.exit_code, res.outcome,
                any(n["code"] == "session_not_closed" for n in res.notes)),
               (X.EX_PROJECT_ERRORS, "project_errors", True))
-        set_global("script_analyze_project", old_analyze)
         ide.close_fails = False
+
+        # In Agentic Mode, 2026r4 leaves the errors file beside the project.
+        errors_path = os.path.join(tmp, X.AGENT_ERRORS_FILE)
+        entries = {
+            "warnings": [{"location": "W.Opening, line 1", "message": "w",
+                          "code": "box.Foo", "matchStart": 4, "matchLength": 3}],
+            "errors": [{"location": "W.Opening, line 3", "message": "e",
+                        "code": "Dim x As Foo", "matchStart": 9, "matchLength": 3}]}
+        seen_old = []
+
+        def dirty(answer):
+            def script():
+                seen_old.append(os.path.exists(errors_path))
+                if answer is not None:
+                    with open(errors_path, "w", encoding="utf-8") as fh:
+                        json.dump(answer, fh)
+                return "Print DIRTY"
+            return script
+
+        def spans(answer, agentic="True", version="2026.04"):
+            with open(proj, "w") as fh:
+                fh.write("AgenticMode=%s\n" % agentic)
+            ide.window_count, ide.front_path, ide.version = 0, None, version
+            set_global("script_analyze_project", dirty(answer))
+            res = run(project=proj, discard=True)
+            check("session: the analysis itself is unchanged", res.exit_code,
+                  X.EX_PROJECT_ERRORS)
+            return [d["span"] and d["span"]["start"] for d in res.diagnostics]
+
+        with open(errors_path, "w") as fh:
+            json.dump(entries, fh)
+        check("session: spans come from the errors file", spans(entries), [4, 9])
+        check("session: after an old file was deleted", seen_old, [False])
+        check("session: and the new one is deleted too",
+              os.path.exists(errors_path), False)
+        other = dict(entries, warnings=[dict(entries["warnings"][0], message="z")])
+        check("session: a file that disagrees gives no spans at all",
+              spans(other), [None, None])
+        check("session: so does one with fewer entries",
+              spans(dict(entries, errors=[])), [None, None])
+        set_global("AGENT_ANSWER_WAIT", 0.1)
+        check("session: so does a missing file", spans(None), [None, None])
+        for label, over in (("Agentic Mode off", {"agentic": "False"}),
+                            ("an older IDE", {"version": "2026.031"})):
+            check("session: %s leaves the file alone" % label,
+                  (spans(entries, **over), os.path.exists(errors_path)),
+                  ([None, None], True))
+            os.remove(errors_path)
     finally:
         set_global("open_client", old_open)
+        set_global("script_analyze_project", old_analyze)
+        set_global("AGENT_ANSWER_WAIT", old_wait)
         ide.close()
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -2376,6 +2445,7 @@ def test_agent_server() -> None:
         check("analyze reports errors in the usual shape",
               (code, len(d), d[0]["location"], d[0]["line"], d[0]["source"]),
               (X.EX_PROJECT_ERRORS, 1, "App.Run", 4, '"no"'))
+        check("with a span", (d[0]["span"]["start"], d[0]["span"]["length"]), (19, 4))
         check("and counts them all", (doc["counts"]["errors"], doc["counts"]["warnings"]),
               (1, 1))
         mock.names()
@@ -2594,6 +2664,7 @@ def main() -> int:
     test_framer()
     test_classification()
     test_normalization()
+    test_spans()
     test_targets()
     test_sanitize()
     test_analyze_script_shape()

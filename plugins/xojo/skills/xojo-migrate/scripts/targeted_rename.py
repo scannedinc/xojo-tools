@@ -7,8 +7,11 @@ is what produced the warning -- so its located site list is a
 receiver-verified worklist, and this edits nothing else: the same member
 name one line away is not touched.
 
-The IDE reports no column, so precision stops at the line. The honest
-maximum is occurrence accounting: when the flagged line holds exactly as
+When every flag for a member on a line carries a `span` (Xojo 2026r4,
+project in Agentic Mode), exactly the occurrences it points at rename,
+provided the line on disk is still the line the IDE read. Without
+spans, precision stops at the line and the honest maximum is
+occurrence accounting: when the flagged line holds exactly as
 many `.Old` occurrences (in code -- strings and comments are masked) as
 the IDE flagged, all of them rename; when the line holds MORE, nothing
 on it renames and the site is reported for hand conversion -- renaming
@@ -71,14 +74,15 @@ def symbol_of(d):
 def gather(doc, mapping, root):
     """Sort the mapped diagnostics into work, report-only and unresolved.
 
-    work counts flagged occurrences per (file, line, old, new) -- the
-    IDE emits one diagnostic per occurrence, and that count is what the
-    line's actual occurrence count must equal before anything renames.
+    work lists one span (or None) per flag under (file, line, old, new).
+    The IDE emits one diagnostic per occurrence, so without spans that
+    count is what the line's actual occurrence count must equal before
+    anything renames.
     A located path that resolves outside root never enters work -- a
     stale or forged document must not steer writes outside the project.
     """
     ci = {k.lower(): (k, v) for k, v in mapping.items()}
-    work = collections.Counter()
+    work = collections.defaultdict(list)
     report_only, unresolved = [], []
     for d in doc.get("diagnostics", []):
         sym = symbol_of(d)
@@ -108,8 +112,30 @@ def gather(doc, mapping, root):
             unresolved.append(f"{old}: {d['file']}:{d['file_line']} "
                               f"(file outside project root)")
             continue
-        work[(d["file"], d["file_line"], old, new)] += 1
+        work[(d["file"], d["file_line"], old, new)].append(
+            d.get("span"))
     return work, report_only, unresolved
+
+
+def pinpoint(spans, line, occurrences):
+    """The occurrences the spans point at, or None unless all are certain.
+
+    A span may cover a whole statement, so it settles a flag only when it
+    holds the member once.
+    """
+    code = line.strip()
+    indent = len(line) - len(line.lstrip())
+    hits = {}
+    for span in spans:
+        if not isinstance(span, dict) or str(span.get("code")).strip() != code:
+            return None
+        start = indent + span["start"]
+        inside = [m for m in occurrences
+                  if start <= m.start() and m.end() <= start + span["length"]]
+        if len(inside) != 1:
+            return None
+        hits[inside[0].start()] = inside[0]
+    return list(hits.values()) if len(hits) == len(spans) else None
 
 
 def rename(work, apply_):
@@ -124,8 +150,8 @@ def rename(work, apply_):
         bare.setdefault(old, re.compile(
             r"(?<![\w.])" + re.escape(old) + r"\b", re.I))
     by_file = collections.defaultdict(lambda: collections.defaultdict(list))
-    for (path, line_no, old, new), flagged in work.items():
-        by_file[path][line_no].append((old, new, flagged))
+    for (path, line_no, old, new), flags in work.items():
+        by_file[path][line_no].append((old, new, flags))
 
     renamed, files_changed = 0, []
     ambiguous, not_found = [], []
@@ -140,9 +166,24 @@ def rename(work, apply_):
                 continue
             mline = masked[line_no - 1]
             spans = []
-            for old, new, flagged in sorted(by_file[path][line_no]):
+            for old, new, flags in sorted(by_file[path][line_no],
+                                          key=lambda w: w[:2]):
+                flagged = len(flags)
                 occ = list(member[old].finditer(mline))
                 undotted = list(bare[old].finditer(mline))
+                exact = pinpoint(flags, lines[line_no - 1], occ + undotted)
+                if exact is not None:
+                    # What a flagged undotted name is, a member of Self or
+                    # a global, still decides its replacement.
+                    by_hand = [m for m in exact if m in undotted]
+                    if by_hand:
+                        ambiguous.append(
+                            f"{path}:{line_no} {old}: {len(by_hand)} flagged "
+                            f"undotted (implicit-Self or global) "
+                            f"occurrence(s) -- convert by hand")
+                    spans.extend((m.start(), m.end(), new)
+                                 for m in exact if m not in by_hand)
+                    continue
                 if undotted:
                     # The IDE may be flagging the implicit-Self use, not
                     # the dotted one; renaming the dotted occurrence
@@ -283,7 +324,7 @@ def main(argv=None, stdin=None):
              "no located line inside the project -- resolve by hand "
              "(see locate.py)"),
             ("OCCURRENCE-AMBIGUOUS", ambiguous,
-             "the line holds more of the member than the IDE flagged"),
+             "which occurrence to rename could not be settled"),
             ("NOT FOUND ON LINE", not_found, "check by hand")):
         if items:
             print(f"\n{title} ({len(items)}) -- {coda}:")

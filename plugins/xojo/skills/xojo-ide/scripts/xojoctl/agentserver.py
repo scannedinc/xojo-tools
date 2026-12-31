@@ -45,6 +45,9 @@ AGENT_ADDRESS_FILE = "XojoAgentServer.json"
 AGENT_ERRORS_FILE = "XojoCompileErrors.json"
 AGENT_STACK_FILE = "XojoStack.json"
 AGENT_PROBE_TIMEOUT = 5.0
+AGENT_MIN_XOJO_VERSION = 2026.04
+# An analysis over IDE Communicator writes the errors file too, before it replies.
+AGENT_ANSWER_WAIT = 2.0
 AGENT_POLL = 0.2
 # How long after a launch to look for a stop in the debugger; 1.2s to over 3s was seen.
 AGENT_RUN_SETTLE = 5.0
@@ -362,6 +365,15 @@ def read_answer(path: str) -> Optional[Dict[str, Any]]:
     return value if isinstance(value, dict) else None
 
 
+def wait_answer(path: str, deadline: float) -> Optional[Dict[str, Any]]:
+    """The answer file's object once it appears, or None at the deadline."""
+    while True:
+        answer = read_answer(path)
+        if answer is not None or time.monotonic() >= deadline:
+            return answer
+        time.sleep(AGENT_POLL)
+
+
 def compile_classification(answer: Dict[str, Any]) -> Classification:
     """XojoCompileErrors.json in the shape a buildError reply has."""
     def entries(key: str) -> List[Dict[str, Any]]:
@@ -385,8 +397,10 @@ def compile_classification(answer: Dict[str, Any]) -> Classification:
 
 __all__ = [
     "AGENT_ADDRESS_FILE",
+    "AGENT_ANSWER_WAIT",
     "AGENT_DEFAULT_URL",
     "AGENT_ERRORS_FILE",
+    "AGENT_MIN_XOJO_VERSION",
     "AGENT_POLL",
     "AGENT_RUN_SETTLE",
     "AGENT_STACK_FILE",
@@ -400,4 +414,5 @@ __all__ = [
     "is_agentic",
     "project_argument",
     "read_answer",
+    "wait_answer",
 ]

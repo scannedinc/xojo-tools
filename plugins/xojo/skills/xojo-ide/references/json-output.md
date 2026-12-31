@@ -33,6 +33,7 @@ xojoctl analyze --json | jq '.diagnostics[] | select(.severity=="error")'
       "line_source": "position",
       "source": "left(\"asdfsa\", 1",
       "source_is_span": true,
+      "span": { "code": "s = left(\"asdfsa\", 1)", "start": 4, "length": 16 },
       "origin": "buildError.warnings[0]",
       "raw": { }
     }
@@ -51,13 +52,14 @@ Branch on `ok` and `exit_code`. Treat an `outcome` you do not recognize, togethe
 
 Everything under `raw` is outside this promise. It is whatever the IDE said, kept exactly, so nothing is lost if Xojo changes its shapes between versions. Pass `--no-raw` to leave it out.
 
-## Three fields that need explaining
+## Four fields that need explaining
 
 The IDE's own shapes are awkward, so `xojoctl` normalizes them.
 
 - **`location` is always a string, or null.** The IDE sends a string inside `buildError` but a `{column, line}` object inside `scriptError`. Any column is moved into `column`.
 - **`line` comes from the human `position` string.** It is null when `xojoctl` cannot establish it. It is never 0 and never a guess. `line_source` records where the number came from.
 - **`source_is_span` marks `source` as the exact region the IDE highlights.** That region can be incomplete on purpose. Note the unclosed parenthesis in the example above. Use it to draw a caret. Do not parse it.
+- **`span` says where in its line that region is**, or is null. `code` is the line as Xojo read it, without its indentation. `start` counts from 0 in characters, and `length` is in characters too. A region can cover a whole statement, not only the name in the message, and `code` can differ from the line on disk if the file changed since. It needs Xojo 2026r4 and a project in Agentic Mode, and comes from `XojoCompileErrors.json`, which `analyze --project PATH --discard` and an `analyze` over the agent server both read and delete. Xojo itself counts UTF-8 bytes there and gives the start of a line as -1; `xojoctl` corrects both.
 
 ## Which channel answered
 

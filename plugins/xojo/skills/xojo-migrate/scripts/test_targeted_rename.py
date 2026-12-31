@@ -130,7 +130,7 @@ class RenameTests(unittest.TestCase):
         self.assertIn("renamed: 3 site(s)", out)
 
     def test_occurrence_mismatch_refuses_the_line(self):
-        # One diagnostic, two `.Trim` in code: the IDE gives no column,
+        # One diagnostic, two `.Trim` in code: the IDE gave no span,
         # so renaming either occurrence is a guess. Refuse loudly.
         _, out, _ = self.run_cli("--apply")
         self.assertIn("s = a.Trim + b.Trim", self.lines()[11])
@@ -208,6 +208,84 @@ class RenameTests(unittest.TestCase):
                       src.read_text())          # untouched
         self.assertIn("undotted", out)
         self.assertIn("renamed: 0", out)
+
+    def rename_line(self, line, mapping, *flags):
+        """The line after --apply, and the report. A flag is (symbol,
+        text its span covers, which occurrence of that text)."""
+        src = self.root / "S.xojo_code"
+        src.write_text(
+            "#tag Class\nProtected Class S\n#tag Method, Flags = &h0\n"
+            f"\t\tSub R()\n\t\t  {line}\n\t\tEnd Sub\n"
+            "#tag EndMethod\nEnd Class\n#tag EndClass\n", encoding="utf-8")
+        diags = []
+        for sym, text, nth in flags:
+            d = dg(sym, "S.R", 1)
+            if text is not None:
+                start = -1
+                for _ in range(nth):
+                    start = line.index(text, start + 1)
+                d["span"] = {"code": line, "start": start,
+                             "length": len(text)}
+            diags.append(d)
+        self.edit_spans(diags)
+        self.docfile.write_text(json.dumps({
+            "ok": True, "diagnostics": diags,
+            "result": {"session": {
+                "project": str(self.root / "Fixture.xojo_project"),
+                "was_open": False, "closed": True}}}))
+        self.mapfile.write_text(json.dumps(mapping))
+        _, out, _ = self.run_cli("--apply")
+        return src.read_text(encoding="utf-8").split("\n")[4].strip(), out
+
+    def edit_spans(self, diags):
+        pass
+
+    def test_span_renames_only_the_flagged_occurrence(self):
+        line, _ = self.rename_line(
+            "n = Self.ListCount + box.ListCount", {"ListCount": "RowCount"},
+            ("ListCount", "ListCount", 2))
+        self.assertEqual(line, "n = Self.ListCount + box.RowCount")
+
+    def test_span_settles_a_line_with_an_undotted_occurrence(self):
+        line, out = self.rename_line(
+            "mine.ListCount = ListCount", {"ListCount": "RowCount"},
+            ("ListCount", "ListCount", 1))
+        self.assertEqual(line, "mine.RowCount = ListCount")
+        self.assertNotIn("AMBIGUOUS", out)
+
+    def test_flagged_undotted_occurrence_stays_by_hand(self):
+        line, out = self.rename_line(
+            "mine.ListCount = ListCount", {"ListCount": "RowCount"},
+            ("ListCount", "ListCount", 1), ("ListCount", "ListCount", 2))
+        self.assertEqual(line, "mine.RowCount = ListCount")
+        self.assertIn("1 flagged undotted", out)
+
+    def test_statement_span_settles_only_a_single_occurrence(self):
+        m = {"Cell": "CellTextAt"}
+        line, _ = self.rename_line("box.Cell(1, 2) = own.Cell(0, 0)", m,
+                                   ("Cell", "box.Cell(1, 2", 1))
+        self.assertEqual(line, "box.CellTextAt(1, 2) = own.Cell(0, 0)")
+        same = "box.Cell(1, 2) = own.Cell(0, 0)"
+        line, out = self.rename_line(same, m, ("Cell", same[:-1], 1))
+        self.assertEqual(line, same)
+        self.assertIn("2 occurrence(s) in code, 1 flagged", out)
+
+    def test_one_flag_without_a_span_falls_back_to_counting(self):
+        same = "n = a.Trim + b.Trim + c.Trim"
+        line, out = self.rename_line(same, {"Trim": "Trimmed"},
+                                     ("Trim", "Trim", 1), ("Trim", None, 0))
+        self.assertEqual(line, same)
+        self.assertIn("3 occurrence(s) in code, 2 flagged", out)
+
+    def test_span_for_another_version_of_the_line_is_ignored(self):
+        def stale(diags):
+            diags[0]["span"]["code"] = "n = x.ListCount + box.ListCount"
+        self.edit_spans = stale
+        same = "n = Self.ListCount + box.ListCount"
+        line, out = self.rename_line(same, {"ListCount": "RowCount"},
+                                     ("ListCount", "ListCount", 2))
+        self.assertEqual(line, same)
+        self.assertIn("OCCURRENCE-AMBIGUOUS", out)
 
     def test_unlocated_document_without_root_exits(self):
         self.docfile.write_text(json.dumps(

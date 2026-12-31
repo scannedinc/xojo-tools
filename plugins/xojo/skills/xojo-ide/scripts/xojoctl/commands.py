@@ -244,19 +244,36 @@ def _agent_analyze(args: argparse.Namespace, res: Result,
     ceiling = getattr(args, "analyze_timeout", WORK_CEILING)
     deadline = time.monotonic() + ceiling
     server.call("CompileProject", ceiling=ceiling)
-    answer = read_answer(answer_path)
-    while answer is None:
-        if time.monotonic() >= deadline:
-            raise ReplyTimeout("%s did not appear within %.0fs of CompileProject"
-                               % (answer_path, ceiling))
-        time.sleep(AGENT_POLL)
-        answer = read_answer(answer_path)
+    answer = wait_answer(answer_path, deadline)
+    if answer is None:
+        raise ReplyTimeout("%s did not appear within %.0fs of CompileProject"
+                           % (answer_path, ceiling))
     discard_file(answer_path, strict=False)
     res.result = {"scope": "project", "item": None, "complete": True,
                   "mechanism": "compile_project"}
     apply_classification(res, compile_classification(answer),
                          getattr(args, "warnings_as_errors", False))
     _filter_severity(args, res)
+
+
+def _span_file(path: str, res: Result) -> Optional[str]:
+    """The errors file this analysis will write, with any old one deleted.
+
+    None when the IDE will write none, or an old one cannot be told from new.
+    """
+    try:
+        if float(res.ide.get("version") or 0) < AGENT_MIN_XOJO_VERSION:
+            return None
+    except ValueError:
+        return None
+    if not is_agentic(path):
+        return None
+    errors_path = os.path.join(os.path.dirname(path), AGENT_ERRORS_FILE)
+    try:
+        discard_file(errors_path)
+    except OSError:
+        return None
+    return errors_path
 
 
 def cmd_analyze(args: argparse.Namespace, res: Result) -> None:
@@ -276,6 +293,7 @@ def cmd_analyze(args: argparse.Namespace, res: Result) -> None:
     if path:
         res.project = {"identified": True, "path": path, "reason": None}
     session: Optional[Dict[str, Any]] = None
+    span_file: Optional[str] = None
     started = time.monotonic()
     wall = time.time()
     # A session closes the project, which the agent server cannot.
@@ -289,6 +307,7 @@ def cmd_analyze(args: argparse.Namespace, res: Result) -> None:
         health_check(client, res)
         opened = False
         if path:
+            span_file = _span_file(path, res)
             session = {"project": path, "was_open": False, "closed": False}
             # Attached NOW so the record survives every raise: a timeout
             # document must still say the session left the project open.
@@ -368,6 +387,11 @@ def cmd_analyze(args: argparse.Namespace, res: Result) -> None:
         cl = worst_of(loads) or cl
         loads = []
     apply_classification(res, cl, getattr(args, "warnings_as_errors", False))
+    if span_file:
+        if cl.key == "buildError" and res.diagnostics:
+            attach_spans(res.diagnostics, wait_answer(
+                span_file, time.monotonic() + AGENT_ANSWER_WAIT) or {})
+        discard_file(span_file, strict=False)
     if loads:
         # The analysis is the verdict; the load problems are still reported.
         res.diagnostics += normalize(worst_of(loads))

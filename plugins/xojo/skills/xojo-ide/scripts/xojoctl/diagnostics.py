@@ -80,6 +80,60 @@ def describe_open_error(wrapper: Optional[str], obj: Any) -> Optional[str]:
     return sanitize(text)
 
 
+def span_of(entry: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Where in its line an XojoCompileErrors.json entry points, in characters.
+
+    Measured on 2026r4: matchStart and matchLength count UTF-8 bytes, and a
+    region at the start of the line has matchStart -1 with a length one too
+    long. The entry's own "match" is cut wrongly in both cases.
+    """
+    code, start, length = (entry.get(k) for k in ("code", "matchStart", "matchLength"))
+    if not isinstance(code, str) or type(start) is not int or type(length) is not int:
+        return None
+    if start == -1:
+        start, length = 0, length - 1
+    data = code.encode("utf-8", "surrogatepass")
+    if start < 0 or length < 1 or start + length > len(data):
+        return None
+    try:
+        before = data[:start].decode("utf-8")
+        inside = data[start:start + length].decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    return {"code": code, "start": len(before), "length": len(inside)}
+
+
+def _set_span(diagnostic: Dict[str, Any], entry: Dict[str, Any]) -> None:
+    span = diagnostic["span"] = span_of(entry)
+    if span:
+        end = span["start"] + span["length"]
+        diagnostic["source"] = sanitize(span["code"][span["start"]:end])
+
+
+def attach_spans(diagnostics: List[Dict[str, Any]], answer: Dict[str, Any]) -> bool:
+    """Add the spans of XojoCompileErrors.json to a buildError's diagnostics.
+
+    All or nothing: unless both list the same problems in the same order,
+    the file may describe another analysis.
+    """
+    pairs = []
+    for severity in ("warning", "error"):
+        found = [d for d in diagnostics
+                 if d["kind"] == "project" and d["severity"] == severity]
+        entries = answer.get(severity + "s") or []
+        if len(found) != len(entries):
+            return False
+        pairs += zip(found, entries)
+    for d, entry in pairs:
+        if not isinstance(entry, dict) or not isinstance(d["raw"], dict) or (
+                entry.get("location"), entry.get("message")) != (
+                d["raw"].get("position"), d["raw"].get("message")):
+            return False
+    for d, entry in pairs:
+        _set_span(d, entry)
+    return True
+
+
 def normalize_diagnostic(raw: Any, severity: str, kind: str, origin: str,
                          index: int) -> Dict[str, Any]:
     """Flatten one IDE diagnostic into the stable schema.
@@ -99,6 +153,7 @@ def normalize_diagnostic(raw: Any, severity: str, kind: str, origin: str,
         "line": None, "line_raw": None, "line_source": None,
         "column": None, "number": None,
         "source": None, "source_is_span": kind == "project",
+        "span": None,
         "origin": origin,
         "raw": raw,
     }
@@ -169,6 +224,8 @@ def normalize_diagnostic(raw: Any, severity: str, kind: str, origin: str,
             # The exact span the IDE highlights -- may be syntactically
             # incomplete by design. Usable for carets, not parseable.
             out["source"] = sanitize(str(src))
+        if kind == "project" and "matchStart" in body:
+            _set_span(out, body)
     return out
 
 
@@ -381,9 +438,11 @@ __all__ = [
     "_LINE_IN_POSITION",
     "_OPEN_ERROR_HANDLED",
     "_iso_utc",
+    "attach_spans",
     "describe_open_error",
     "normalize",
     "normalize_diagnostic",
     "note",
+    "span_of",
     "unwrap_open_error",
 ]
