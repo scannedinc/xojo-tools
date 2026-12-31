@@ -1,0 +1,46 @@
+documented	actual	note
+ChartLinearDataset.ChartTypes.LineType	ChartLinearDataset.ChartTypes.Line	
+DesktopChart.ContextualMenuSelected	DesktopChart.ContextualMenuItemSelected	
+DesktopMoviePlayer.MovieStarted	DesktopMoviePlayer.PlaybackStarted	
+DesktopMoviePlayer.MovieStopped	DesktopMoviePlayer.PlaybackStopped	
+DesktopToolbar.DesktopToolbarStyles	DesktopToolbar.Styles	
+DesktopToolbarButton.ButtonStyles.DropDown	DesktopToolbarButton.ButtonStyles.DropDownMenu	
+DesktopToolbarButton.ButtonStyles.SeparateDropDown	DesktopToolbarButton.ButtonStyles.SeparatorDropDownMenu	
+FirewallPort	XojoCloud.FirewallPort	
+MobileButton.CaptionColor2	MobileButton.CaptionColor	
+MobileRectangle.BlurStyles.ThisMaterial	MobileRectangle.BlurStyles.ThinMaterial	
+MobileScreen.ParentSplitScreen	MobileScreen.ParentSplitView	
+NotificationResponseAction.AuthenticationRequired	NotificationResponseAction.AuthentificationRequired	
+NotificationResponseButton.AuthenticationRequired	NotificationResponseButton.AuthentificationRequired	
+NotificationResponseTextField.AuthenticationRequired	NotificationResponseTextField.AuthentificationRequired	
+PDFViewerOptions.Layouts.OneColumn	PDFViewerOptions.Layouts.ContinuousScroll	
+PDFViewerOptions.Layouts.TwoColumnLeft	PDFViewerOptions.Layouts.FacingLeft	
+PDFViewerOptions.Layouts.TwoColumnRight	PDFViewerOptions.Layouts.FacingRight	
+POP3SecureSocket.TopLinesReceived	POP3SecureSocket.TopLinesRetrieved	
+RBReportControl.TextAlignment	Reports.Controls.RBReportLabel.TextAlignment	
+WebGraphics.LineJoinTypes.Butt	WebGraphics.LineJoinTypes.Miter	
+WebGraphics.LineJoinTypes.Square	WebGraphics.LineJoinTypes.Bevel	
+XMLXsltHandler.StartElementName	XMLXsltHandler.StartElement	
+XojoCloud.RemoteNotifications.DeliveryOptions.TeamID	XojoCloud.RemoteNotifications.DeliveryOptions.AppleTeamID	
+*.LibraryIcon		Add this constant to your own subclass. The control does not declare it.
+*.NavigatorIcon		Add this constant to your own subclass. The control does not declare it.
+Desktop*.Scope		Not available in code.
+DesktopTextField.SelectionPlain		Not available in code.
+DesktopWindow.ImplicitInstance		Not available in code.
+FigureShape.ValueAt		Not available in code. See FigureShape.CurveAt.
+FileType.All		Not available in code.
+MobileApplication.Alpha		Not available in code.
+MobileApplication.Beta		Not available in code.
+MobileApplication.Default*Screen		Not available in code.
+MobileApplication.Development		Not available in code.
+MobileApplication.Final		Not available in code.
+MobileChart.TabIndex		Not available in code.
+MobileChart.Tooltip		Not available in code.
+MobileMessageBox.LeftButton		Not available in code.
+MobileMessageBox.RightButton		Not available in code.
+PDFDocument.GraphicsMethods.Underline		Not available in code.
+ReportRoundRectangleShape.Index		Not available in code.
+WebControl.ResetLayout		Not available in code.
+WebDatePicker.InitialValue		Not available in code.
+WebDialog.Title		Not available in code.
+POP3SecureSocket.MessageCount		Not available in code.

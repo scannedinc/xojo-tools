@@ -15,6 +15,7 @@ conditional requests.
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import hashlib
 import json
 import os
@@ -22,6 +23,7 @@ import re
 import shutil
 import sys
 import time
+from collections.abc import Iterator
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from urllib.parse import quote, urlsplit
@@ -38,6 +40,7 @@ from httpclient import RequestError, Session
 from progress import Progress, megabytes
 from convert import (
     DESCRIPTION_SECTIONS,
+    ROLE_TEXT,
     SHARED,
     md_path,
     unquote,
@@ -47,6 +50,7 @@ from convert import (
     Resolver,
     parse_inventory_labels,
     parse_page,
+    tables,
 )
 
 BASE_URL = "https://documentation.xojo.com"
@@ -66,6 +70,10 @@ MANIFEST_NAME = "requests.tsv"
 # language keywords, global functions, symbols the current docs no longer describe,
 # and notes about semantics that changed alongside a rename.
 OVERRIDES = SCRIPT_DIR / "deprecation-overrides.tsv"
+# Names that the documentation gets wrong. Each was checked with the compiler
+# and the framework of Xojo 2026r4.
+CORRECTIONS = SCRIPT_DIR / "documentation-corrections.tsv"
+SIGNATURES = SCRIPT_DIR / "signature-corrections.tsv"
 MANIFEST_HEADER = ("path", "date", "etag")
 # Retries for the archive HEAD probes and download. The --retries flag governs
 # only the per-page live-site pass.
@@ -687,6 +695,54 @@ def load_overrides() -> dict[str, tuple[str, str, str]]:
     return rows
 
 
+def load_corrections(path: Path | None = None) -> list[list[str]]:
+    path = path or CORRECTIONS
+    if not path.exists():
+        return []
+    lines = path.read_text(encoding="utf-8").splitlines()[1:]
+    return [line.split("\t") for line in lines if line.strip()]
+
+
+def corrected(name: str, corrections: list[list[str]]) -> tuple[str, str]:
+    """(the name Xojo uses, what to say about it)"""
+    for documented, actual, note in corrections:
+        tail = name[len(documented) :]
+        if actual and name.startswith(documented) and tail[:1] in ("", "."):
+            return actual + tail, f"The documentation calls this {name}."
+        if not actual and fnmatch.fnmatchcase(name, documented):
+            return name, note
+    return name, ""
+
+
+def correct_names(rows: list[tuple[str, ...]], flags_at: int, note_at: int) -> list[tuple[str, ...]]:
+    """Apply CORRECTIONS to index rows, and drop exact duplicates."""
+    corrections = load_corrections()
+    result = []
+    for row in map(list, rows):
+        name, note = corrected(row[0], corrections)
+        if note and "deprecated" not in row[flags_at]:
+            row[0] = name
+            row[note_at] = " ".join(filter(None, [row[note_at], note]))
+        result.append(tuple(row))
+    return list(dict.fromkeys(result))
+
+
+ITEM = re.compile(r"[A-Za-z_]\w*(?:\.\w+)*")
+
+
+def listed_deprecations(page: Page | None) -> Iterator[tuple[str, str, str]]:
+    """(name, status, release) from Xojo's release-by-release list."""
+    for section in page.sections if page else ():
+        release = re.fullmatch(r"(\d{4}) release (\d+(?:\.\d+)?)", section.key)
+        if not release:
+            continue
+        for _, _, _, rows in tables(section.lines):
+            for row in rows:
+                name = re.sub(r"\(.*", "", ROLE_TEXT.sub(r"\1", row[0])).strip() if len(row) > 1 else ""
+                if ITEM.fullmatch(name) and row[1].strip() in ("Deprecated", "Removed"):
+                    yield name, row[1].strip().lower(), f"{release.group(1)}r{release.group(2)}"
+
+
 def is_excluded(docname: str, prefixes: tuple[str, ...]) -> bool:
     return any(docname == p or docname.startswith(p) for p in prefixes)
 
@@ -802,6 +858,14 @@ def joiner(signature: str) -> str:
     return signature if signature.startswith("(") else " " + signature
 
 
+def plain_signature(renderer: Renderer, signature: str, docname: str) -> str:
+    """A signature as code: some have malformed roles or emphasis."""
+    text = renderer.inline(signature, docname, plain=True)
+    text = re.sub(r":?\b(?:doc|ref):`?([^`<]*?)\s*(?:<[^>]*>)?`", r"\1", text, flags=re.I)
+    text = re.sub(r"<[^>]*>", "", text)
+    return re.sub(r"\*+([^*]+)\*+", r"\1", text).replace("`", "").replace("\\(", "(")
+
+
 def posixpath_basename(docname: str) -> str:
     return docname.rsplit("/", 1)[-1]
 
@@ -837,7 +901,7 @@ def build_inputs(source: Path) -> str:
     sources. A build whose digest matches the last one has nothing to do.
     """
     digest = hashlib.sha256()
-    for path in [source / "objects.inv", OVERRIDES, *sorted(SCRIPT_DIR.glob("*.py"))]:
+    for path in [source / "objects.inv", OVERRIDES, CORRECTIONS, SIGNATURES, *sorted(SCRIPT_DIR.glob("*.py"))]:
         if path.name.startswith("test_"):
             continue
         digest.update(path.name.encode("utf-8"))
@@ -1020,7 +1084,7 @@ def run_build(args: argparse.Namespace) -> int:
         for member in page.members + page.enumerations + page.constants:
             entry = page.summaries.get(member.anchor.lower())
             # A constant shares the anchor of the member that describes it.
-            if entry and member.kind not in ("constant", "enum value"):
+            if entry and member not in page.constants:
                 member.kind, member.flags = entry.kind, entry.flags
             if member.kind in ("method", "property") and member.qualified.lower() in SHARED:
                 member.flags = ",".join(filter(None, ["shared", member.flags]))
@@ -1045,6 +1109,7 @@ def run_build(args: argparse.Namespace) -> int:
 
     def apply_override(name: str, version: str, replacement: str) -> tuple[str, str, str]:
         """Hand-maintained rows win: they fix bad parses as well as fill gaps."""
+        replacement = replacement.removesuffix(" *method")
         row = overrides.get(name)
         if not row:
             return version, replacement, ""
@@ -1068,7 +1133,8 @@ def run_build(args: argparse.Namespace) -> int:
             if write_if_changed(dest / f"{docname}.members.md", render_members(page, renderer)):
                 written += 1
 
-        title = renderer.inline(page.title, docname, plain=True)
+        # "＃If" has a full-width sign on its page. Index what people type.
+        title = renderer.inline(page.title, docname, plain=True).replace("＃", "#")
         if page.deprecated:
             # Substitute the stem-derived symbol only when it differs, so the
             # " (deprecated)" suffix keeps distinguishing pages such as the
@@ -1100,25 +1166,48 @@ def run_build(args: argparse.Namespace) -> int:
                 first_sentence(page, renderer),
             )
         )
+        # A few pages list members that only a related class describes.
+        described = {m.name.lower() for m in page.members}
+        for label, summary in page.summaries.items():
+            target = renderer.resolver.members.get(label, "")
+            if summary.name.lower() not in described and target.endswith(".members.md") and page.symbol.startswith("DBKit."):
+                for signature in summary.signatures:
+                    member_rows.append(
+                        (
+                            f"{page.symbol}.{summary.name}",
+                            summary.kind,
+                            plain_signature(renderer, signature, docname),
+                            summary.flags,
+                            "", "", "",
+                            f"{target}#{label}",
+                        )
+                    )
         for member in page.members + page.enumerations + page.constants:
             # As with the page rows above: the harvested version/replacement
             # describe the member only when the member itself is deprecated.
             # A current member whose body merely discusses a deprecation must
             # not carry that sentence's fragments as its own replacement.
-            member_rows.append(
-                (
-                    qualified := renderer.inline(member.qualified, docname, plain=True),
-                    member.kind,
-                    renderer.inline(member.signature, docname, plain=True),
-                    member.flags,
-                    *apply_override(
-                        qualified,
-                        member.deprecated_in if member.deprecated else "",
-                        member.replacement if member.deprecated else "",
-                    ),
-                    path := f"{docname}{member.suffix}#{member.anchor}",
-                )
+            qualified = renderer.inline(member.qualified, docname, plain=True)
+            array = "()" if member.name.endswith("()") else ""
+            qualified = qualified.removesuffix("()")
+            path = f"{docname}{member.suffix}#{member.anchor}"
+            in_ide = docname.startswith("topics/build_automation/ide_scripting/")
+            facts = apply_override(
+                qualified,
+                member.deprecated_in if member.deprecated else "",
+                member.replacement if member.deprecated else "",
             )
+            for signature in dict.fromkeys([member.signature, *member.overloads]):
+                member_rows.append(
+                    (
+                        qualified,
+                        f"ide script {member.kind}" if in_ide else member.kind,
+                        " ".join(filter(None, [array, plain_signature(renderer, signature, docname)])),
+                        member.flags,
+                        *facts,
+                        path,
+                    )
+                )
             for value in member.values:
                 deprecated = member.deprecated or value.deprecated
                 member_rows.append(
@@ -1151,6 +1240,32 @@ def run_build(args: argparse.Namespace) -> int:
         else:
             class_rows.append((name, "", "deprecated", version, replacement, note, "0", "", ""))
         added += 1
+
+    # A deprecated member's page also lists constants that are still current.
+    current = {row[0].lower() for row in member_rows if "deprecated" not in row[3]}
+    member_rows = [
+        row for row in member_rows
+        if not (row[1] == "constant" and "deprecated" in row[3] and row[0].lower() in current)
+    ]
+
+    # Some old names have no page. The list gives only their release.
+    known = {re.sub(r"\s*\(.*| Method$", "", row[0]).lower() for row in member_rows + class_rows}
+    known |= {"xojo", "append"}  # a prefix, and a method that code defines itself
+    for name, status, release in listed_deprecations(pages.get("resources/deprecations")):
+        if name.lower() in known:
+            continue
+        known.add(name.lower())
+        if "." in name:
+            member_rows.append((name, "", "", status, release, "", "", "resources/deprecations.md"))
+        else:
+            class_rows.append((name, "", status, release, "", "", "0", "resources/deprecations.md", ""))
+    signatures = {(name, old): new for name, old, new in load_corrections(SIGNATURES)}
+    for i, (name, kind, signature, *rest, note, path) in enumerate(member_rows):
+        if new := signatures.get((name, signature)):
+            remark = f"The documentation gives the signature as: {signature or 'none'}"
+            member_rows[i] = (name, kind, new, *rest, " ".join(filter(None, [note, remark])), path)
+    member_rows = correct_names(member_rows, flags_at=3, note_at=6)
+    class_rows = correct_names(class_rows, flags_at=2, note_at=5)
 
     tsv(
         dest / "classes.tsv",

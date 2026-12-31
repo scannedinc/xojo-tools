@@ -72,6 +72,11 @@ def norm_name(text):
     return text
 
 
+def is_old(row):
+    """Is this index row marked deprecated or removed?"""
+    return bool({"deprecated", "removed"} & set(row.get("flags", "").split(",")))
+
+
 def norm_release(text):
     return (text or "").strip().rstrip(".")
 
@@ -103,7 +108,7 @@ class Indexes:
             if name:
                 self.by_name.setdefault(name, []).append(row)
         for rows in self.by_name.values():
-            rows.sort(key=lambda r: "deprecated" not in r.get("flags", ""))
+            rows.sort(key=lambda r: not is_old(r))
 
         # "Screen Method" / "Window Method" pages describe the global
         # function, whose symbol in code is the bare name.
@@ -128,18 +133,18 @@ class Indexes:
         self.current_members = {
             norm_name(row["name"]).lower()
             for row in members
-            if "deprecated" not in row.get("flags", "")
+            if not is_old(row)
         }
         self.current_classes = {
             norm_name(row["name"]).lower()
             for row in classes
-            if "deprecated" not in row.get("flags", "")
+            if not is_old(row)
             and "." not in norm_name(row["name"])
         }
         self.deprecated_classes = {
             norm_name(row["name"]).lower()
             for row in classes
-            if "deprecated" in row.get("flags", "") and "." not in row["name"]
+            if is_old(row) and "." not in row["name"]
         }
 
     def deprecated_row(self, old, kind):
@@ -157,7 +162,7 @@ class Indexes:
         rows = [
             row
             for row in self.by_name.get(norm_name(old).lower(), [])
-            if "deprecated" in row.get("flags", "")
+            if is_old(row)
         ]
         if kind == "Method":
             for row in rows:
@@ -216,6 +221,8 @@ def backfill_since(coverage, indexes, tables):
         if clean:
             continue
         docs_row = indexes.deprecated_row(row["old"], row.get("kind"))
+        if docs_row and "removed" in docs_row["flags"]:
+            docs_row = None  # its release is the removal, not the deprecation
         version = norm_release(docs_row["deprecated_in"]) if docs_row else ""
         version = version or tables.get(norm_name(row["old"]).lower(), "")
         if version:
@@ -324,11 +331,15 @@ def report_candidates(coverage, indexes):
     out = []
     for name, rows in sorted(indexes.by_name.items()):
         row = rows[0]
-        if "deprecated" not in row.get("flags", "") or name in known:
+        if not is_old(row) or name in known:
             continue
         if " " in name or name.startswith(FOREIGN):
             continue
+        if row.get("kind") in ("constant", "enum value"):
+            continue  # it goes with the member that takes it
         path = row.get("path", "")
+        if path == "resources/deprecations.md":
+            continue  # table_dates reads that list
         if any(f"/{part}/" in path for part in ("ios", "mobile", "web", "android")):
             continue
         owner = name.split(".")[0]

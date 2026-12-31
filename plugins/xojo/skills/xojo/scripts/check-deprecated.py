@@ -114,6 +114,7 @@ def load_index() -> dict[str, tuple[str, str, str, str]]:
             rep = header.index("replacement")
             note = header.index("note")
             kind = header.index("kind")
+            page = header.index("path")
         except ValueError:
             sys.exit(f"{path} header {header!r} is missing an expected column; "
                      f"re-run docs.py build")
@@ -126,11 +127,15 @@ def load_index() -> dict[str, tuple[str, str, str, str]]:
                 continue
             leaf = symbol.split(".")[-1].lower()
             entry = (symbol, c[ver], c[rep], c[note])
-            if c[kind] in ("constant", "enumeration", "enum value"):
-                if "deprecated" in c[flag_col]:
+            old = "deprecated" in c[flag_col] or "removed" in c[flag_col]
+            # A name that only Xojo's list of deprecations has says nothing
+            # about its replacement, and its bare form can be anyone's.
+            listed = c[page] == "resources/deprecations.md" and "." in symbol
+            if listed or c[kind] in ("constant", "enumeration", "enum value"):
+                if old:
                     scoped.setdefault(symbol.lower(), entry)
                 continue
-            if "deprecated" in c[flag_col]:
+            if old:
                 if "." in symbol:
                     members.setdefault(symbol.lower(), entry)
                     deprecated_leaves.setdefault(leaf, entry)
@@ -192,7 +197,7 @@ def find_uses(text: str, index: dict) -> list[tuple[int, str, tuple]]:
         # DBKit.DateTimePicker.DisplayModes is not DateTimePicker.DisplayModes.
         for m in re.finditer(r"(?<![\w.])[A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)+", line):
             parts = re.split(r"\s*\.\s*", m.group(0))
-            for end in range(2, len(parts) + 1):
+            for end in range(len(parts), 1, -1):
                 name = ".".join(parts[:end])
                 if entry := index.get("scoped", {}).get(name.lower()):
                     hits.append((number, name, entry))

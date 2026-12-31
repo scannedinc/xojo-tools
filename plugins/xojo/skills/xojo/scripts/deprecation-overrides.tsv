@@ -14,3 +14,5 @@ FolderItem.CreateTextFile		TextOutputStream.Create	ERROR MODEL CHANGED, and remo
 FolderItem.Delete		FolderItem.Remove	ERROR MODEL CHANGED. Delete set LastErrorCode on failure; Remove raises an IOException instead. Drop the LastErrorCode check, which is now dead code, and wrap the call in Try/Catch.
 FolderItem.OpenAsBinaryFile	2009r3	BinaryStream.Open	ERROR MODEL CHANGED, and removed from the framework in 2012r1, so the call is a compile error. OpenAsBinaryFile returned Nil on failure; BinaryStream.Open(f, readwrite) raises an IOException instead. Drop the Nil guard, which is now dead code, and wrap the call in Try/Catch. The call moves off the FolderItem, which becomes the first argument.
 FolderItem.OpenAsTextFile		TextInputStream.Open	ERROR MODEL CHANGED, and removed from the framework in 2012r1, so the call is a compile error. OpenAsTextFile returned Nil on failure; TextInputStream.Open(f) raises an IOException instead. Drop the Nil guard, which is now dead code, and wrap the call in Try/Catch. The call moves off the FolderItem, which becomes the argument.
+WindowCount		App.WindowCount	
+WebTextControl.ValueChanged		WebTextControl.TextChanged	

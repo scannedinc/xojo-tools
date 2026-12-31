@@ -23,6 +23,9 @@ What they pin:
   lands on an anchor
 - constants, delegates, and members under linked headings reach
   members.tsv with the right name, kind, and flags
+- every overload has a row, a broken signature comes from the summary
+  table, and the correction files rename and re-sign rows and say so
+- names that only the list of deprecations has are indexed from it
 - a damaged archive raises ArchiveError, and a sync never touches the
   download folder of another one that is still running
 - the numeric argument validators reject nan, inf, and finite values
@@ -597,6 +600,103 @@ class EnumerationTests(RunBuildFixture):
                 file, _, anchor = row[-1].partition("#")
                 page = (self.dest / file).read_text(encoding="utf-8")
                 self.assertEqual(page.count(f'<a id="{anchor}"></a>'), 1)
+
+
+OVERLOADS = """\
+Class
+
+=====
+Store
+=====
+
+Methods
+-------
+
+.. csv-table::
+   :header: "Name", "Parameters", "Returns"
+
+   :ref:`Value<store.value>`, "key As String", "Variant"
+   "", "key As String, Assigns value As Variant", ""
+   :ref:`Find<store.find>`, "", "Integer"
+
+Method descriptions
+-------------------
+
+.. _store.value:
+
+Store.Value
+
+**Value**  value As Variant
+
+.. _store.find:
+
+Store.Find
+
+**Find** As `Integer`
+
+**Find**\\(start As :Doc:`Integer</api/integer>`) As ref:`Integer<integer>`
+
+  Finds it.
+
+.. _store.wrong:
+
+Store.Wrong
+
+**Wrong**\\(x As Integer)
+"""
+
+DEPRECATIONS = """\
+============
+Deprecations
+============
+
+2019 release 2
+**************
+
+.. csv-table::
+   :header: "Item", "Status"
+
+   "Store.Find","Deprecated"
+   "Store.Lost","Deprecated"
+   "Store.Gone (use Find)","Removed"
+   "macOS 10.9","Deprecated"
+"""
+
+
+class RowTests(RunBuildFixture):
+    def test_overloads_corrections_and_listed_deprecations(self):
+        names = self.dir / "names.tsv"
+        names.write_text("documented\tactual\tnote\nStore.Wrong\tStore.Right\t\n", encoding="utf-8")
+        signatures = self.dir / "signatures.tsv"
+        signatures.write_text(
+            "name\tdocumented\tactual\nStore.Wrong\t(x As Integer)\t(x As Integer) As String\n", encoding="utf-8"
+        )
+        sources = {
+            "api/store": OVERLOADS,
+            "resources/deprecations": DEPRECATIONS,
+            "topics/build_automation/ide_scripting/commands": OVERLOADS.replace("Store.", "").replace("store.", "ide."),
+        }
+        self.write_inventory(sources)
+        for docname, text in sources.items():
+            self.write_source(docname, text)
+        with mock.patch.object(docs, "CORRECTIONS", names), mock.patch.object(docs, "SIGNATURES", signatures):
+            self.assertEqual(self.build(), 0)
+        lines = (self.dest / "members.tsv").read_text(encoding="utf-8").splitlines()[1:]
+        rows = [line.split("\t") for line in lines]
+        found = [(r[0], r[1], r[2], r[3], r[4]) for r in rows if r[0].startswith("Store")]
+        self.assertEqual(found, [
+            ("Store.Value", "method", "(key As String) As Variant", "", ""),
+            ("Store.Value", "method", "(key As String, Assigns value As Variant)", "", ""),
+            ("Store.Find", "method", "As Integer", "", ""),
+            ("Store.Find", "method", "(start As Integer) As Integer", "", ""),
+            ("Store.Right", "method", "(x As Integer) As String", "", ""),
+            ("Store.Lost", "", "", "deprecated", "2019r2"),
+            ("Store.Gone", "", "", "removed", "2019r2"),
+        ])
+        note = next(r[6] for r in rows if r[0] == "Store.Right")
+        self.assertIn("(x As Integer)", note)
+        self.assertIn("The documentation calls this Store.Wrong.", note)
+        self.assertEqual({r[1] for r in rows if r[0] == "Find"}, {"ide script method"})
 
 
 class DeprecationTests(unittest.TestCase):

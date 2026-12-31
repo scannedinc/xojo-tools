@@ -45,6 +45,7 @@ ListBox.ListCount\tproperty\t\tdeprecated\t2019r2\tDesktopListBox.RowCount\t\tx
 ListBox.Text\tproperty\t\tdeprecated\t2021r3\tDesktopListBox\t\tx
 DesktopTextField.Text\tproperty\t\t\t\t\t\tx
 RecordSet.Edit\tmethod\t\tdeprecated\t2019r2\tRowSet.EditRow\t\tx
+Label.Cute\t\t\tdeprecated\t2015r1\t\t\tresources/deprecations.md
 Shared.Actions.Edit\tenum value\t\t\t\t\t\tx
 ListBox.Alignments\tenumeration\t\tdeprecated\t2021r3\tDesktopListBox\t\tx
 DBKit.ListBox.Alignments\tenumeration\t\t\t\t\t\tx
@@ -81,6 +82,10 @@ class Tests(unittest.TestCase):
         self.assertEqual(self.replacement("rs.Edit"), "RowSet.EditRow")
         self.assertEqual(self.hits("x = MyAlignments.Decimal"), [])
         self.assertEqual(self.replacement("x = ListBox.Alignments.Decimal"), "DesktopListBox")
+
+    def test_listed_deprecations_match_by_full_name(self):
+        self.assertEqual(self.hits("x = Mine.Cute"), [])
+        self.assertEqual([h[1] for h in self.hits("x = Label.Cute")], ["Label.Cute"])
 
     def test_enumerations_match_by_full_name(self):
         self.assertEqual(self.hits("x = DBKit.ListBox.Alignments.Decimal"), [])

@@ -56,7 +56,11 @@ Index names have the form `Type.Member`. They are for lookup, not code to copy. 
 - constants and enumeration values, for example `SQLitePreparedStatement.SQLITE_TEXT`
 - everything in a module (`kind` is `Module` in `classes.tsv`), for example `System.FontAt(0)` and `SpecialFolder.Documents`
 
-`flags` can also hold `read-only` and `deprecated`.
+`flags` can also hold `read-only`, `deprecated`, and `removed`.
+
+A name with several signatures has several rows. Read them all before you decide that a call is wrong. A kind that starts with `ide script` is a command for scripts that drive the IDE. An app cannot use it.
+
+The documentation has some wrong names and signatures. The index holds what Xojo 2026r4 itself declares, and `note` says what the documentation has. Trust the index.
 
 ## Recipes
 
@@ -89,7 +93,7 @@ grep -ih 'ListBox.ActiveCell' references/documentation/*.tsv
 Which classes have a given member (`awk`, because the stock macOS `grep` has no `-P`):
 
 ```
-awk -F'\t' 'tolower($1) ~ /^[a-z0-9_]+\.rowcount$/' references/documentation/members.tsv
+awk -F'\t' 'tolower($1) ~ /\.rowcount$/' references/documentation/members.tsv
 ```
 
 Find a class when you do not know the exact name:

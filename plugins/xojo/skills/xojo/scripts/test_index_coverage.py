@@ -109,11 +109,12 @@ class IndexCoverageTests(unittest.TestCase):
         cls.members, cls.pages = (cls.load(n) for n in ("members.tsv", "classes.tsv"))
         cls.by_anchor = {
             r["path"].replace(".members.md", ".md").lower(): r
-            for r in cls.members
+            for r in sorted(cls.members, key=lambda r: leaf_free(r["name"]) == r["path"].partition("#")[2].lower())
             if r["kind"] not in ("constant", "enum value")
         }
         cls.names = {leaf_free(r["name"]) for r in cls.members + cls.pages}
         cls.sources = {}
+        cls.corrections = docs.load_corrections()
         # From the mirror, so that a page the converter drops is missed here.
         root = MIRROR / "_sources"
         for path in sorted((root / "api").rglob("*.rst.txt")):
@@ -134,7 +135,7 @@ class IndexCoverageTests(unittest.TestCase):
         anchors, broken = {}, []
         for row in self.members:
             file, _, anchor = row["path"].partition("#")
-            if not file:
+            if not anchor:
                 continue
             if file not in anchors:
                 text = (self.dest / file).read_text(encoding="utf-8")
@@ -152,7 +153,9 @@ class IndexCoverageTests(unittest.TestCase):
                 name = next((l.strip() for l in lines[i + 1:] if l.strip()), "")
                 # Some labels name another class than the page's.
                 own = f"{title(lines)}.{leaf(name)}".lower()
-                if re.fullmatch(r"\w+(\.\w+)+(\(.*\))?", name) and not {leaf_free(name), own} & self.names:
+                if re.fullmatch(r"\w+(\.\w+)+(\(.*\))?", name) and not {
+                    leaf_free(name), own, docs.corrected(name, self.corrections)[0].lower()
+                } & self.names:
                     missing.append((docname, name))
         self.assertEqual({name for _, name in missing}, KNOWN_LABELS)
 
@@ -182,6 +185,7 @@ class IndexCoverageTests(unittest.TestCase):
                         wrong.append((docname, label.group(1), "missing"))
                         continue
                     name = f"{title(lines)}.{label.group(1).strip()}"
+                    name, _ = docs.corrected(name, self.corrections)
                     if leaf_free(row["name"]) != leaf_free(name):
                         wrong.append((docname, row["name"], name))
                     checked = {h for h, c in zip(header, cells) if "✓" in c}
@@ -205,6 +209,7 @@ class IndexCoverageTests(unittest.TestCase):
             page = row["path"].partition("#")[0].replace(".members.md", ".md")
             by_page.setdefault(page[: -len(".md")], {}).setdefault(leaf(row["name"]), []).append(row)
         missing, checked, numbers = [], 0, {}
+        renamed = {documented.lower() for documented, actual, _ in self.corrections if actual}
         for docname, lines in self.sources.items():
             if docname in KNOWN or docname.startswith(KNOWN_PREFIX):
                 continue
@@ -225,6 +230,9 @@ class IndexCoverageTests(unittest.TestCase):
                     if len(cells) > column and NAME.fullmatch(cells[column].strip()):
                         checked += 1
                         name = cells[column].strip().lower()
+                        documented = f"{title(lines)}.{above[start]}.{cells[column].strip()}".lower()
+                        if documented in renamed:
+                            continue
                         # Old controls list the constants of DragItem.
                         if f"dragitem.{name}" in self.names:
                             continue
@@ -254,11 +262,14 @@ class IndexCoverageTests(unittest.TestCase):
             path, _, anchor = row["path"].partition("#")
             if not path.startswith("api/") or row["kind"] in ("constant", "enum value"):
                 continue
+            if path[: -len(".md")] in convert.NAME_TABLES:
+                continue
             # Overloads and name clashes add a suffix to the anchor.
             expected = re.split(r"[./]", leaf_free(anchor))[-1]
             expected = re.sub(r"(?<=\w)([-_](method|property|event|delegate)|\d+)$", "", expected)
             name = re.sub(r"\d+$", "", leaf(row["name"]))
-            if "." not in row["name"] or name != expected and anchor not in KNOWN_ANCHORS:
+            corrected = row["note"].startswith("The documentation calls this")
+            if "." not in row["name"] or name != expected and anchor not in KNOWN_ANCHORS and not corrected:
                 wrong.append((row["name"], anchor))
         self.assertEqual(wrong, [])
 
@@ -276,7 +287,8 @@ def title(lines):
     """The class a page describes."""
     for line, below in zip(lines, lines[1:]):
         if line.strip() and re.match(r"^([=~*-])\1{2,}$", below) and not re.match(r"^([=~*-])\1{2,}$", line):
-            return re.sub(r" (\(deprecated\)|Module)$", "", line.strip())
+            name = re.sub(r" (\(deprecated\)|Module)$", "", line.strip())
+            return "System.Cursors" if name == "Cursors" else name
     return ""
 
 

@@ -57,6 +57,10 @@ When the archive host is unreachable and no usable mirror exists yet, `sync` boo
 
 `classes.tsv` has one row per documentation page: name, kind, flags, deprecation release, replacement, note, member count, path, and a one-line summary. `members.tsv` has one row per property, method, event, constant, enumeration, enumeration value, and delegate: name, kind, signature, flags, deprecation release, replacement, note, and path. Both are tab-separated so one `grep` finds any symbol without parsing; `SKILL.md` teaches the agent the exact recipes.
 
+A member with several signatures has one row per signature. Names that only Xojo's own list of deprecations still has are indexed from that list.
+
+`scripts/documentation-corrections.tsv` and `scripts/signature-corrections.tsv` hold names and signatures that the documentation gets wrong. Each was checked against Xojo 2026r4, by compiling it or by reading the framework's own declaration. The index uses the right form, and `note` says what the documentation has. When Xojo fixes a page, its entry stops matching and can be removed.
+
 Every page becomes two Markdown files: a small one with the description, summary tables, and enumerations, and a large `*.members.md` one with the full description of every member. The tree mirrors the site's own layout, so a local path maps to a public URL.
 
 `requests.tsv` is the sync manifest, not a lookup table. It records each response's `ETag` and `Last-Modified`, keyed by the percent-encoded URL, and lives inside the mirror so it travels and resets with the mirror it describes.

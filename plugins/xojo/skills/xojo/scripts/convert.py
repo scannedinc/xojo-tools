@@ -213,6 +213,7 @@ class EnumValue:
     name: str
     number: str = ""
     deprecated: bool = False
+    parameters: str = ""
 
 
 @dataclass
@@ -228,6 +229,8 @@ class Member:
     deprecated_in: str = ""
     replacement: str = ""
     values: list[EnumValue] = field(default_factory=list)
+    # The signatures after the first, one per overload.
+    overloads: list[str] = field(default_factory=list)
     # Which of the page's two files holds the anchor.
     suffix: str = ".members.md"
 
@@ -256,7 +259,8 @@ class Page:
     @property
     def symbol(self) -> str:
         """The class or module the page describes."""
-        return re.sub(r" (?:\(deprecated\)|Module)$", "", self.title.strip())
+        title = re.sub(r" (?:\(deprecated\)|Module)$", "", self.title.strip())
+        return "System.Cursors" if title == "Cursors" else title
 
 
 def split_sections(lines: list[str]) -> tuple[list[str], list[Section]]:
@@ -368,9 +372,19 @@ def parse_page(docname: str, text: str) -> Page:
             if "." not in member.qualified:
                 member.qualified = f"{page.symbol}.{member.name}"
         for member in page.members + page.enumerations:
-            correct_name(page, member, page.summaries.get(member.anchor.lower()))
+            summary = page.summaries.get(member.anchor.lower())
+            correct_name(page, member, summary)
+            if summary and not re.match(r"\\?\(|As\b", member.signature):
+                # The description's signature is broken, or missing where the
+                # table has one. An overload without parameters is neither.
+                signatures = summary.signatures
+                if member.signature or "" not in signatures:
+                    member.signature, *member.overloads = signatures
 
     return page
+
+
+SIGNATURE = re.compile(r"\*\*(.+?)\*\*(.*)$")
 
 
 def parse_members(lines: list[str], kind: str) -> list[Member]:
@@ -426,6 +440,11 @@ def parse_members(lines: list[str], kind: str) -> list[Member]:
                 deprecated_in=deprecated_in,
                 replacement=replacement,
                 values=enum_values(body) if kind == "enumeration" else [],
+                overloads=[
+                    match.group(2).lstrip("\\").strip()
+                    for match in map(SIGNATURE.match, block[signature_at + 1 :])
+                    if match and match.group(1).strip().lower() == name.lower()
+                ],
             )
         )
 
@@ -433,7 +452,7 @@ def parse_members(lines: list[str], kind: str) -> list[Member]:
 
 
 # "Solid = 0", "None (Default)", "All Characters"
-VALUE_NAME = re.compile(r"([A-Za-z_][\w ]*?)\s*(?:=\s*(-?\d+))?\s*(?:\(.*\))?$")
+VALUE_NAME = re.compile(r"([A-Za-z_][\w ]*?)\s*(?:=\s*(-?\d+))?\s*(\(.*\))?$")
 
 
 def parse_enumerations(page: Page) -> None:
@@ -533,7 +552,8 @@ def table_values(header: list[str], rows: list[list[str]]) -> list[EnumValue]:
         number = match.group(2) or ""
         if number_at is not None and number_at < len(row) and re.fullmatch(r"-?\d+", row[number_at].strip()):
             number = row[number_at].strip()
-        values.append(EnumValue(match.group(1).replace(" ", ""), number))
+        parameters = (match.group(3) or "").replace("*", "")
+        values.append(EnumValue(match.group(1).replace(" ", ""), number, parameters=parameters))
     return values
 
 
@@ -551,6 +571,17 @@ def enum_values(lines: list[str]) -> list[EnumValue]:
     return values
 
 
+MEMBER_PAGES = "api/deprecated/deprecated_class_members/"
+
+# Pages that list members only in a table: its first header, and the kind and
+# signature of each name in it.
+NAME_TABLES = {
+    "api/databases/dbkit/sdk/rowevent": ("types", "enum value", ""),
+    "api/files/specialfolder": ("foldername", "property", "As FolderItem"),
+    "api/text/encoding_text/encodings": ("encoding names", "property", "As TextEncoding"),
+    "api/user_interface/desktop/cursors": ("mousecursorname", "property", "As MouseCursor"),
+}
+
 # These tables list constants of the operating system, not of the class.
 FOREIGN_CONSTANTS = {"urlconnection.error"}
 
@@ -562,9 +593,13 @@ def parse_constants(page: Page) -> None:
     "Constants" heading, in the notes, or in the description of the member
     that takes them.
     """
-    if page.kind not in ("Class", "Module", "DataType", "Interface", "Enumeration"):
-        return
     enumeration = page.kind == "Enumeration"
+    owner_of_page = page.symbol
+    if page.docname.startswith(MEMBER_PAGES):
+        # The page of one deprecated member lists the constants it takes.
+        owner_of_page = page.symbol.split("(")[0].rpartition(".")[0]
+    elif page.kind not in ("Class", "Module", "DataType", "Interface", "Enumeration"):
+        return
     described = {m.anchor for m in page.members}
     seen: dict[str, Member] = {}
     top = 0
@@ -577,10 +612,17 @@ def parse_constants(page: Page) -> None:
             continue
         for start, _, header, rows in tables(section.lines):
             word = "enum" if enumeration else "constant"
-            if not (
+            names = NAME_TABLES.get(page.docname)
+            if names and names[0] in header:
+                kind, signature_of_names = names[1:]
+            elif (
                 any("constant" in h or word in h for h in header)
                 or section.key.endswith("constants")
+                or header == ["value", "description"]
+                and "class constants" in " ".join(section.lines[max(0, start - 3) : start])
             ):
+                kind, signature_of_names = "enum value" if enumeration else "constant", ""
+            else:
                 continue
             anchors = [m.group(1).strip() for m in map(ANCHOR.match, section.lines[:start]) if m]
             if anchors and anchors[-1] in FOREIGN_CONSTANTS:
@@ -591,21 +633,27 @@ def parse_constants(page: Page) -> None:
                 section.anchor = re.sub(r"[^a-z0-9]+", "-", section.key).strip("-")
             for value in table_values(header, rows):
                 # The documentation lists these on the controls that use them.
-                owner = "DragItem" if value.name.startswith("DragAction") else page.symbol
+                owner = "DragItem" if value.name.startswith("DragAction") else owner_of_page
+                if kind == "enum value" and names:
+                    owner = f"{owner}.Types"
                 qualified = f"{owner}.{value.name}"
-                signature = f"= {value.number}" if value.number else ""
+                signature = f"= {value.number}" if value.number else signature_of_names
+                if names and value.parameters:
+                    kind_of_name, signature = "method", f"{value.parameters} {signature}"
+                else:
+                    kind_of_name = kind
                 if earlier := seen.get(qualified.lower()):
                     # A later table can add the number.
                     earlier.signature = earlier.signature or signature
                     continue
-                if owner != page.symbol and page.docname.startswith("api/deprecated/"):
+                if owner != owner_of_page and page.docname.startswith("api/deprecated/"):
                     continue  # Only the listing page is deprecated.
                 constant = Member(
                     anchor=anchors[-1] if in_members else section.anchor,
                     qualified=qualified,
                     name=value.name,
                     signature=signature,
-                    kind="enum value" if enumeration else "constant",
+                    kind=kind_of_name,
                     body=[],
                     suffix=".members.md" if in_members else ".md",
                 )
@@ -662,6 +710,14 @@ class Summary:
     name: str
     kind: str
     flags: str
+    signatures: list[str]
+
+
+def summary_signature(columns: list[str], row: list[str]) -> str:
+    cells = dict(zip(columns, (cell.strip() for cell in row)))
+    parameters = cells.get("parameters", "")
+    returns = cells.get("returns") or cells.get("type") or ""
+    return " ".join(filter(None, [f"({parameters})" if parameters else "", f"As {returns}" if returns else ""]))
 
 
 def summaries(page: Page) -> dict[str, Summary]:
@@ -678,9 +734,13 @@ def summaries(page: Page) -> dict[str, Summary]:
         if not kind:
             continue
         for _, _, columns, rows in tables(section.lines):
+            latest = None
             for row in rows:
                 label = REF_LABEL.search(row[0]) if row else None
                 if not label:
+                    # A row with no name is another overload of the one above.
+                    if latest and row and not row[0].strip():
+                        latest.signatures.append(summary_signature(columns, row))
                     continue
                 flags = ["shared"] if section.key.startswith(("shared ", "class ")) else []
                 for column, cell in zip(columns, row):
@@ -696,7 +756,8 @@ def summaries(page: Page) -> dict[str, Summary]:
                 # such as "store.find_event" is a second Find, not a mistake.
                 named = f"{key.rpartition('.')[0]}.{name.lower()}"
                 suffixed = re.fullmatch(re.escape(named) + r"(?:[-_](?:method|property|event|delegate)|\d+)", key)
-                found[named if named in anchors and not suffixed else key] = Summary(name, kind, ",".join(flags))
+                latest = Summary(name, kind, ",".join(flags), [summary_signature(columns, row)])
+                found[named if named in anchors and not suffixed else key] = latest
     return found
 
 

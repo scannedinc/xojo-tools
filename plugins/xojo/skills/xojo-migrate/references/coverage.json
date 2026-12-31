@@ -7254,13 +7254,13 @@
  },
  {
   "old": "MoviePlayer.Play",
-  "new": "DesktopMoviePlayer.MovieStarted()",
+  "new": "DesktopMoviePlayer.PlaybackStarted()",
   "kind": "Event",
   "cat": "IDE handles",
   "covered": false,
   "since": "",
   "status": "Deprecated",
-  "note": "Replacement from the Xojo IDE's own deprecation database (Xojo 2026.2.1.67756); checked against the documentation index, which lists DesktopMoviePlayer.MovieStarted as a documented event. Imported because no documentation page stated the event rename in prose. Event renames are the IDE converter's job (Project ▸ Update Controls to API 2.0) on placed controls; rename by hand only in subclass event definitions you wrote yourself. A menu handler declared `Handles <Menu>.Action` KEEPS .Action -- renaming it unbinds the menu command, and it still compiles.",
+  "note": "Replacement from the Xojo IDE's own deprecation database (Xojo 2026.2.1.67756); checked against the documentation index, which lists DesktopMoviePlayer.PlaybackStarted as a documented event. Imported because no documentation page stated the event rename in prose. Event renames are the IDE converter's job (Project ▸ Update Controls to API 2.0) on placed controls; rename by hand only in subclass event definitions you wrote yourself. A menu handler declared `Handles <Menu>.Action` KEEPS .Action -- renaming it unbinds the menu command, and it still compiles.",
   "origin": "member",
   "src": "xojo-ide-db"
  },
@@ -7509,13 +7509,13 @@
  },
  {
   "old": "MoviePlayer.Stop",
-  "new": "DesktopMoviePlayer.MovieStopped()",
+  "new": "DesktopMoviePlayer.PlaybackStopped()",
   "kind": "Event",
   "cat": "IDE handles",
   "covered": false,
   "since": "",
   "status": "Deprecated",
-  "note": "Replacement from the Xojo IDE's own deprecation database (Xojo 2026.2.1.67756); checked against the documentation index, which lists DesktopMoviePlayer.MovieStopped as a documented event. Imported because no documentation page stated the event rename in prose. Event renames are the IDE converter's job (Project ▸ Update Controls to API 2.0) on placed controls; rename by hand only in subclass event definitions you wrote yourself. A menu handler declared `Handles <Menu>.Action` KEEPS .Action -- renaming it unbinds the menu command, and it still compiles.",
+  "note": "Replacement from the Xojo IDE's own deprecation database (Xojo 2026.2.1.67756); checked against the documentation index, which lists DesktopMoviePlayer.PlaybackStopped as a documented event. Imported because no documentation page stated the event rename in prose. Event renames are the IDE converter's job (Project ▸ Update Controls to API 2.0) on placed controls; rename by hand only in subclass event definitions you wrote yourself. A menu handler declared `Handles <Menu>.Action` KEEPS .Action -- renaming it unbinds the menu command, and it still compiles.",
   "origin": "member",
   "src": "xojo-ide-db"
  },
@@ -15067,7 +15067,7 @@
  },
  {
   "old": "WindowCount",
-  "new": "Application.WindowCount",
+  "new": "App.WindowCount",
   "kind": "Method",
   "cat": "Source — global",
   "covered": false,

@@ -1,0 +1,41 @@
+name	documented	actual
+Boolean.ToString	As Boolean	As String
+DesktopApplicationMenuItem.Handle	(type As DesktopMenuItem.HandleTypes)	(type As DesktopMenuItem.HandleTypes) As Ptr
+DesktopChart.AddLabelAt	(index As String, name As String)	(index As Integer, name As String)
+DesktopHTMLViewer.NewWindow	(URL As String) As HTMLViewer	(URL As String) As DesktopHTMLViewer
+DesktopOLEContainer.Subscribe	(eventsIID As String) As UInt32	(eventsIID As Ptr) As UInt32
+EasyTCPSocket.Error	(e As RuntimeException)	(code As Integer)
+EasyUDPSocket.Error	(e As RuntimeException)	(code As Integer)
+IPCSocket.Lookahead	(encoding As TextEncoding = Nil)	(encoding As TextEncoding = Nil) As String
+MobileApplication.HandleShortcut	(identifier As String, userInfo As String) As Boolean	(identifier As String, userInfo As Dictionary) As Boolean
+MobileCanvas.TextReceived	(text As String)	(text As String) As Boolean
+MobileChart.AddLabelAt	(index As String, name As String)	(index As Integer, name As String)
+MobileMapViewer.Handle	(type As HandlesTypes) As Ptr	(type As HandleTypes) As Ptr
+MobileNotifications.BackgroundNotificationReceived	(userInfo As Dictionary)	(userInfo As Dictionary) As RemoteFetchResults
+MobileNotifications.RequestAuthorization	(ParamArray options() As MobileNotifications)	(ParamArray options() As AuthorizationOptions)
+PDFTransition.Constructor	(Optional style As PDFTransition = PDFTransition.Styles.None, Optional duration As Double = 1)	(Optional style As PDFTransition.Styles = PDFTransition.Styles.None, Optional duration As Double = 1)
+RegEx.Replace	(targetString As String, [searchStartPosition As Integer]) As RegExMatch	(targetString As String, [searchStartPosition As Integer]) As String
+SQLiteBackupInterface.Error	(errorCode As Integer) As Boolean	(errorCode As Integer)
+WebApplication.SessionAt	(index As Integer) As Session	(index As Integer) As WebSession
+WebApplication.SessionForControl	(ctl As WebControl) As Session	(ctl As WebControl) As WebSession
+WebApplication.SessionForControlID	(controlID As String) As Session	(controlID As String) As WebSession
+WebChart.AddLabelAt	(index As String, name As String)	(index As Integer, name As String)
+WebListBox.CellHintAt	(row As Integer, column As Integer, Assigns value String)	(row As Integer, column As Integer, Assigns value As String)
+WebListBox.CellRendererAt	(row As Integer, column As Integer) As Variant	(row As Integer, column As Integer) As WebListBoxCellRenderer
+WebListBox.CellTagAt	(row As Integer, column As Integer, Assigns value Variant)	(row As Integer, column As Integer, Assigns value As Variant)
+WebListBox.CellTypeAt	(row As Integer, column As Integer, Assigns value CellTypes)	(row As Integer, column As Integer, Assigns value As CellTypes)
+WebListBox.ColumnTypeAt	(index As Integer, Assigns value CellTypes)	(index As Integer, Assigns value As CellTypes)
+WebListBox.RowTagAt	(row As Integer, Assigns value Variant)	(row As Integer, Assigns value As Variant)
+WebListBoxRowData.CellHintAt	(row As Integer, column As Integer) As String	(column As Integer) As String
+WebListBoxRowData.CellHintAt	(row As Integer, column As Integer, Assigns value String)	(column As Integer, Assigns value As String)
+WebMapLocation.DistanceTo	(location As WebMapLocation)	(location As WebMapLocation) As Double
+WebMapViewer.Route	(transportType As MapRoute.TransportTypes = MapRoute.TransportTypes.Car)	(transportType As MapRoute.TransportTypes = MapRoute.TransportTypes.Car) As MapRoute
+WebSDKControl.FrameworkLibraryURL	(libraryFileName As String)	(libraryFileName As String) As String
+WebSDKUIControl.FrameworkLibraryURL	(libraryFileName As String)	(libraryFileName As String) As String
+WebSession.AllowUnsupportedBrowser	(ByRef errorMessage As String, ByRef sendAsHTML As Boolean)	(ByRef errorMessage As String, ByRef sendAsHTML As Boolean) As Boolean
+WebSession.HeaderAt	(index As Integer)	(index As Integer) As String
+Worker.JobRequested		As String
+Worker.JobRun	(jobData As String)	(jobData As String) As String
+XMLReader.ExternalEntityRef	(context As String, base As String, systemID As String, publicID As String)	(context As String, base As String, systemID As String, publicID As String) As Boolean
+XMLReader.NotStandalone		As Boolean
+XojoScript.CompilerError	(location As XojoScriptLocation, error As Errors, errorInfo As Dictionary)	(location As XojoScriptLocation, error As Errors, errorInfo As Dictionary) As Boolean
