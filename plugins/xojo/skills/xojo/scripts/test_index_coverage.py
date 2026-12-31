@@ -36,6 +36,14 @@ KNOWN = {
     "api/language/vartype": "repeats the constants of Variant",
     "api/deprecated/getfolderitem": "constants of FolderItem, on a method's page",
 }
+HEADING_KINDS = {
+    "properties": "property",
+    "shared properties": "property",
+    "methods": "method",
+    "shared methods": "method",
+    "events": "event",
+    "delegate methods": "delegate",
+}
 # Members that an anchor or a summary table misnames. Xojo 2026r4 declares the
 # indexed name.
 KNOWN_ANCHORS = {
@@ -163,7 +171,9 @@ class IndexCoverageTests(unittest.TestCase):
                         continue
                     anchor = label.group(2).lower()
                     named = f"{anchor.rpartition('.')[0]}.{label.group(1).strip().lower()}"
-                    if named in declared:
+                    # "store.find_event" is a second Find, not a wrong link.
+                    suffixed = re.fullmatch(re.escape(named) + r"([-_](method|property|event|delegate)|\d+)", anchor)
+                    if named in declared and not suffixed:
                         anchor = named
                     if anchor in KNOWN_ANCHORS:
                         continue
@@ -181,6 +191,9 @@ class IndexCoverageTests(unittest.TestCase):
                         or "shared" in checked
                         or (row["kind"] != "delegate" and leaf_free(row["name"]) in convert.SHARED),
                     }
+                    kind = HEADING_KINDS.get(above[start])
+                    if kind and row["kind"] != kind:
+                        wrong.append((docname, row["name"], f"{row['kind']} should be {kind}"))
                     for flag, value in expected.items():
                         if value != (flag in row["flags"].split(",")):
                             wrong.append((docname, row["name"], f"{flag} should be {value}"))

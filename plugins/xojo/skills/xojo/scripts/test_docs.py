@@ -453,6 +453,15 @@ Gadget
    :ref:`Back<gadget.Back>`, Double, ✓
    :ref:`Legend<gadget.back>`, String,
    :ref:`TagAt<gadget.tagat>`, String,
+   :ref:`Reset<gadget.reset>`, String, ✓
+
+Methods
+-------
+
+.. csv-table::
+   :header: "Name", "Parameters", "Returns"
+
+   :ref:`Reset<gadget.reset_method>`, "", ""
 
 :doc:`Constants</getting_started/constants>`
 --------------------------------------------
@@ -506,6 +515,12 @@ Gadget.Border
 Widget.Tag
 
 **Tag** As String
+
+.. _gadget.reset:
+
+Gadget.Reset
+
+**Reset** As String
 
 .. _gadget.unlabelled:
 
@@ -565,6 +580,7 @@ class EnumerationTests(RunBuildFixture):
             "Gadget.Count": ("property", "As Integer", "shared,read-only"),
             "Gadget.Legend": ("property", "As String", ""),
             "Gadget.Back": ("property", "As Double", "read-only"),
+            "Gadget.Reset": ("property", "As String", "read-only"),
             "Gadget.TagAt": ("property", "As String", ""),
             "Gadget.MinSize": ("constant", "= 1", ""),
             "Gadget.Unlabelled": ("property", "As String", ""),

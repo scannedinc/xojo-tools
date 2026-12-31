@@ -692,9 +692,11 @@ def summaries(page: Page) -> dict[str, Summary]:
                         flags.append("shared")
                 name = ROLE_TEXT.sub(r"\1", row[0]).strip()
                 key = label.group(1).strip().lower()
-                # A few rows link to a different member than they name.
+                # A few rows link to a different member than they name. A label
+                # such as "store.find_event" is a second Find, not a mistake.
                 named = f"{key.rpartition('.')[0]}.{name.lower()}"
-                found[named if named in anchors else key] = Summary(name, kind, ",".join(flags))
+                suffixed = re.fullmatch(re.escape(named) + r"(?:[-_](?:method|property|event|delegate)|\d+)", key)
+                found[named if named in anchors and not suffixed else key] = Summary(name, kind, ",".join(flags))
     return found
 
 
