@@ -91,7 +91,8 @@ OTHER VERIFIED BEHAVIOR
 *   On Windows the IDE QUITS when its last open project closes. A
     CloseProject(False) + OpenFile(p) script on the only open project kills
     the IDE before OpenFile runs, so the pre-2026r3 reload holds a
-    placeholder project open across it (2026r3 beta 68031).
+    placeholder project open across it (2026r3 beta 68031). The setting
+    "When closing last window" turns this off; see settings.py.
 
 RELOAD (Xojo 2026r3; verified on beta 68031, Windows)
 ------------------------------------------------------

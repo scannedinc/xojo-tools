@@ -13,6 +13,7 @@ Exits 0 if every check passes.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import http.server
 import io
 import json
@@ -2660,6 +2661,96 @@ def test_which_project() -> None:
         shutil.rmtree(folder, ignore_errors=True)
 
 
+class FakeWinreg:
+    """The few winreg calls settings.py makes, over a dict."""
+
+    HKEY_CURRENT_USER, KEY_SET_VALUE, REG_DWORD = "HKCU", 2, 4
+
+    def __init__(self) -> None:
+        self.keys = {}
+        self.writes = 0
+
+    def OpenKey(self, root, path):
+        if (root, path) not in self.keys:
+            raise FileNotFoundError(path)
+        return contextlib.nullcontext(self.keys[root, path])
+
+    def CreateKeyEx(self, root, path, reserved, access):
+        return contextlib.nullcontext(self.keys.setdefault((root, path), {}))
+
+    def QueryValueEx(self, key, name):
+        if name not in key:
+            raise FileNotFoundError(name)
+        return key[name]
+
+    def SetValueEx(self, key, name, reserved, kind, value):
+        self.writes += 1
+        key[name] = (value, kind)
+
+
+def test_settings() -> None:
+    print("\nsettings (the Windows registry)")
+    reg = FakeWinreg()
+    where = ("HKCU", "Software\\Xojo\\Xojo")
+    name = "Quit when last window closed"
+
+    def run(*argv, json_out=True):
+        out, old = io.StringIO(), sys.stdout
+        sys.stdout = out
+        try:
+            code = X.main(["settings", *argv] + ["--json"] * json_out)
+        finally:
+            sys.stdout = old
+        text = out.getvalue()
+        return code, json.loads(text)["result"] if json_out else text
+
+    old_windows, old_reg = X.IS_WINDOWS, sys.modules.get("winreg")
+    sys.modules["winreg"] = reg
+    try:
+        set_global("IS_WINDOWS", False)
+        check("refused off Windows, writing nothing",
+              (run("keep-running", "true")[0], reg.writes), (X.EX_USAGE, 0))
+
+        set_global("IS_WINDOWS", True)
+        check("no registry key reads as null", run("keep-running"),
+              (0, {"settings": {"keep-running": None}}))
+        reg.keys[where] = {"Other": (7, 4)}
+        check("no value reads as null", run("keep-running"),
+              (0, {"settings": {"keep-running": None}}))
+        check("true reports the change", run("keep-running", "true"),
+              (0, {"previous": None, "changed": True,
+                   "settings": {"keep-running": True}}))
+        check("true writes a DWORD 0 and leaves other values alone",
+              reg.keys, {where: {"Other": (7, 4), name: (0, 4)}})
+        check("the same value again writes nothing",
+              (run("keep-running", "true")[1]["changed"], reg.writes),
+              (False, 1))
+        check("false reports the change", run("keep-running", "false"),
+              (0, {"previous": True, "changed": True,
+                   "settings": {"keep-running": False}}))
+        check("false writes a DWORD 1", reg.keys[where][name], (1, 4))
+        check("reading reports false", run("keep-running", json_out=False),
+              (0, "ok keep-running is false\n"))
+        code, text = run(json_out=False)
+        check("no arguments lists every setting",
+              (code, text.split()[:2], len(text.splitlines())),
+              (0, ["keep-running", "false"], len(X.SETTINGS)))
+        for bad in (("nonsense",), ("keep-running", "maybe")):
+            try:
+                X.main(["settings", *bad])
+                code = 0
+            except SystemExit as exc:
+                code = exc.code
+            check("settings %s is refused" % " ".join(bad), code, X.EX_USAGE)
+        check("a refused value writes nothing", reg.writes, 2)
+    finally:
+        set_global("IS_WINDOWS", old_windows)
+        if old_reg is None:
+            del sys.modules["winreg"]
+        else:
+            sys.modules["winreg"] = old_reg
+
+
 def main() -> int:
     test_escaping()
     test_shell_path()
@@ -2677,6 +2768,7 @@ def main() -> int:
     test_help()
     test_helptext_generic()
     test_target_table()
+    test_settings()
     test_error_paths()
     test_split_reply()
     test_sentinel_no_stomp()

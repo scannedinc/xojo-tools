@@ -98,7 +98,7 @@ Some cases make `reload` reload the whole project instead:
 - **An XML external.** Any target is an external item in XML format, which `ReloadProjectItem` cannot reload.
 - **An edited manifest or Build Automation file.** The `.xojo_project` or `Build Automation.xojo_code` is among the files.
 - **A no-target reload on 2026r3.** A plain `reload --discard` runs Reload Project.
-- **An older IDE.** Before 2026r3 it closes the project without saving and reopens it. When the project is the only one open, it holds a placeholder project open across that, since the IDE on Windows quits when its last project closes.
+- **An older IDE.** Before 2026r3 it closes the project without saving and reopens it. When the project is the only one open, it holds a placeholder project open across that, since the IDE on Windows can quit when its last project closes.
 
 The JSON result names which mechanism ran. A reload discards unsaved changes like a revert, so it takes the same `--discard`.
 
@@ -134,6 +134,16 @@ xojoctl agent GetMessages startIndex=0
 ```
 
 `xojoctl` never turns Agentic Mode on. Do that in the IDE, with File > Agentic Mode, and save the project.
+
+### Keep Xojo running on Windows
+
+On Windows, Xojo can quit when its last window closes. Closing and reopening your only project then costs a full launch, which is slow, and `xojoctl` cannot start the IDE again. Tell Xojo to stay open:
+
+```sh
+xojoctl settings keep-running true
+```
+
+This is "When closing last window" in Xojo's own settings. `settings keep-running false` makes Xojo quit instead, `settings keep-running` shows the current value, and `settings` alone lists every setting `xojoctl` can change. A copy of Xojo that is already running may not notice the change until you relaunch it.
 
 ### Analyze the project
 
@@ -212,6 +222,7 @@ The full JSON schema is in [JSON output](references/json-output.md).
 | `run` | Run the project in the IDE debugger |
 | `stop` | Stop the running project |
 | `targets` | List the build targets, without contacting the IDE |
+| `settings` | List, show or change Xojo's settings, such as `keep-running` (Windows) |
 | `script` | Send your own IDE Script |
 | `capture` | Log every protocol message, for debugging |
 

@@ -24,6 +24,7 @@ from .client import *  # noqa: F401,F403
 from .scripts import *  # noqa: F401,F403
 from .manifest import *  # noqa: F401,F403
 from .targets import *  # noqa: F401,F403
+from .settings import *  # noqa: F401,F403
 from .diagnostics import *  # noqa: F401,F403
 from .render import *  # noqa: F401,F403
 from .connection import *  # noqa: F401,F403
@@ -1367,6 +1368,34 @@ def cmd_capture(args: argparse.Namespace, res: Result) -> None:
                    % (len(msgs), unsolicited))
 
 
+def _setting_text(value: Optional[bool]) -> str:
+    return "not set" if value is None else str(value).lower()
+
+
+def cmd_settings(args: argparse.Namespace, res: Result) -> None:
+    if not IS_WINDOWS:
+        raise XojoError("settings works only on Windows: keep-running, the "
+                        "one setting it has, does not exist elsewhere.")
+    value = read_keep_running()
+    res.result = {}
+    if args.value is not None:
+        previous, value = value, args.value == "true"
+        if value != previous:
+            write_keep_running(value)
+        res.result = {"previous": previous, "changed": value != previous}
+    res.result["settings"] = {"keep-running": value}
+    res.connection = {"attempted": False, "connected": False, "transport": None,
+                      "endpoint": None, "ipc_name": None, "port": None,
+                      "handshake": "not_attempted", "protocol": None}
+    res.summary = "keep-running is %s" % _setting_text(value)
+
+
+def render_settings(res: Result, st: Style, out: Any) -> None:
+    for name, value in res.result["settings"].items():
+        print("%s  %s  %s" % (st.bold(name), _setting_text(value).ljust(7),
+                              st.dim(SETTINGS[name])), file=out)
+
+
 def cmd_targets(args: argparse.Namespace, res: Result) -> None:
     rows = host_targets() if args.host else list(TARGETS)
     if args.query:
@@ -1439,12 +1468,14 @@ __all__ = [
     "cmd_run",
     "cmd_save",
     "cmd_script",
+    "cmd_settings",
     "cmd_status",
     "cmd_stop",
     "cmd_targets",
     "cmd_version",
     "render_agent",
     "render_projects",
+    "render_settings",
     "render_targets",
     "reply_text",
     "worst_of",

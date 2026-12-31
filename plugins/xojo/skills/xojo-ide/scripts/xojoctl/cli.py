@@ -19,6 +19,7 @@ from .client import *  # noqa: F401,F403
 from .scripts import *  # noqa: F401,F403
 from .manifest import *  # noqa: F401,F403
 from .targets import *  # noqa: F401,F403
+from .settings import *  # noqa: F401,F403
 from .diagnostics import *  # noqa: F401,F403
 from .render import *  # noqa: F401,F403
 from .connection import *  # noqa: F401,F403
@@ -54,7 +55,7 @@ COMMAND_GROUPS: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
     ("PROJECT COMMANDS", ("analyze", "build", "run", "stop")),
     ("PROJECT STATE", ("open", "save", "close", "reload")),
     ("INSPECTION", ("status", "projects", "version", "targets")),
-    ("ADVANCED", ("agent", "script", "capture")),
+    ("ADVANCED", ("settings", "agent", "script", "capture")),
 )
 
 COMMAND_BLURBS = {
@@ -70,6 +71,7 @@ COMMAND_BLURBS = {
     "projects": "List open workspaces and which one is frontmost",
     "version": "Report the running IDE's version",
     "targets": "List BuildApp target constants (offline)",
+    "settings": "List, show or change Xojo's settings (Windows)",
     "agent": "List or send agent server commands (Xojo 2026r4)",
     "script": "Send arbitrary IDE Script",
     "capture": "Log every protocol message (debugging)",
@@ -92,6 +94,9 @@ COMMAND_EXAMPLES = {
                 "analyze --project MyApp.xojo_project --discard"),
     "build": ("build --target darwin-arm64",
               "build -t 9 -t 24 --stop-on-error"),
+    "settings": ("settings",
+                 "settings keep-running",
+                 "settings keep-running true"),
     "agent": ("agent",
               "agent AddProjectItem 'sourceCode=Class Customer'",
               "agent GetMessages startIndex=0"),
@@ -397,6 +402,21 @@ def build_parser() -> argparse.ArgumentParser:
                    help="sort order (default platform: macOS, Windows, Linux, iOS, Android, Web; then Intel before ARM, single-arch before Universal, 32 before 64, real before simulator)")
     s.set_defaults(func=cmd_targets)
 
+    s = sub.add_parser(
+        "settings", parents=[out],
+        help="list, show or change Xojo's settings (Windows)",
+        description="With no arguments, lists the settings. With a name, "
+                    "shows that setting. With a name and a value, changes "
+                    "it. Windows only. Does not contact the IDE.\n\n"
+                    "keep-running: true keeps Xojo running after its last "
+                    "window closes, so the next open does not wait for a "
+                    "launch. false makes Xojo quit.")
+    s.add_argument("name", nargs="?", choices=tuple(SETTINGS),
+                   help="the setting: keep-running")
+    s.add_argument("value", nargs="?", choices=("true", "false"),
+                   help="the new value: true or false")
+    s.set_defaults(func=cmd_settings)
+
     s = sub.add_parser("version", parents=[conn, out],
                        help="report the running IDE's version")
     s.set_defaults(func=cmd_version)
@@ -588,6 +608,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                 render_targets(res, st, stdout)
             elif res.command == "projects":
                 render_projects(res, st, stdout)
+            elif res.command == "settings" and not args.name:
+                render_settings(res, st, stdout)
             elif res.command == "agent":
                 render_agent(res, st, stdout)
             else:

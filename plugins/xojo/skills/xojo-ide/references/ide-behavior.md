@@ -87,7 +87,9 @@ Xojo 2026r3 adds two IDE Script commands, `ReloadProject` and `ReloadProjectItem
 
 ## On Windows the IDE quits when its last project closes
 
-Closing the only open project quits the whole IDE, and `xojoctl` cannot start it again. The pre-2026r3 close-and-reopen therefore opens a small placeholder project, `xojoctl-keeper.xojo_project` in the temp folder, before it closes anything. It closes the placeholder once the project is back, and adds a `reload_keeper_project` note. A plain `close` and an `analyze --project` bracket still close the last project, so on Windows keep a second project open around them.
+Unless the `keep-running` setting is true, closing the only open project quits the whole IDE, and `xojoctl` cannot start it again. The pre-2026r3 close-and-reopen therefore opens a small placeholder project, `xojoctl-keeper.xojo_project` in the temp folder, before it closes anything. It closes the placeholder once the project is back, and adds a `reload_keeper_project` note. A plain `close` and an `analyze --project` bracket still close the last project, so on Windows keep a second project open around them, or change the setting.
+
+`xojoctl settings keep-running true` changes it, `settings keep-running false` changes it back, and `settings keep-running` shows it. In Xojo's own settings window it is "When closing last window". The IDE stores it in the registry, under `HKEY_CURRENT_USER\Software\Xojo\Xojo`, as the `REG_DWORD` value `Quit when last window closed`: 0 keeps Xojo running and 1 quits. `xojoctl` edits that value directly. It is not verified whether a running IDE notices the edit, or writes its own copy over it later. To be safe, run the command while Xojo is closed. `reload` does not consult the setting and always uses the placeholder.
 
 ## The listener drops briefly after Reload Project
 
