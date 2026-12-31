@@ -37,7 +37,7 @@ os.environ.pop("XOJOCTL_COLOR", None)
 import xojoctl as X  # noqa: E402
 
 # No test may reach a real IDE's agent server. Port 9 is the discard port.
-for _mod in X._MODULES:
+for _mod in X._MODULES + (X,):
     if hasattr(_mod, "AGENT_DEFAULT_URL"):
         _mod.AGENT_DEFAULT_URL = "http://localhost:9/xojo"
 
@@ -360,6 +360,7 @@ class MockIDE:
         self.version = "2026.021"    # what Str(XojoVersion) prints for 2026r2.1
         self.front_path = None       # ProjectShellPath reply; None = never saved
         self.window_count = 1        # WindowCount reply; 1 keeps old tests green
+        self.titles = None           # every WindowTitle, when a test sets them
         self.scripts = []            # every script received, in order
         self.open_is_noop = False    # OpenFile silently does nothing
         self.open_raises_stale = False   # OpenFile raises a copy, count stays
@@ -516,6 +517,10 @@ class MockIDE:
             self._send(conn, {"tag": tag, "response":
                               X.RELOAD_NO_PATH if self.front_path is None
                               else "reloaded"})
+            return
+        if "WindowTitle(i)" in script and self.titles is not None:
+            self._send(conn, {"tag": tag, "response": "".join(
+                t + "\t" for t in self.titles)})
             return
         if "WindowCount" in script:
             self._send(conn, {"tag": tag, "response": str(self.window_count)})
@@ -1549,7 +1554,15 @@ def test_analyze_session() -> None:
     try:
         set_global("open_client", fake_open)
 
-        check_raises("session: --project requires --discard",
+        ide.window_count, ide.front_path = 1, proj
+        n0 = len(ide.scripts)
+        res = run(project=proj)
+        check("--project without --discard analyzes the open copy",
+              (res.exit_code, "session" in res.result,
+               any("CloseProject" in s or "OpenFile(" in s
+                   for s in ide.scripts[n0:])), (0, False, False))
+        ide.front_path = "/tmp/OtherProject.xojo_project"
+        check_raises("and refuses when another project is in front",
                      lambda: run(project=proj), X.XojoError)
         check_raises("session: --discard requires --project",
                      lambda: run(discard=True), X.XojoError)
@@ -2259,8 +2272,8 @@ def test_agent_server() -> None:
               (0, "reload_project_item", "Utils.Alpha"))
         check("but sends the bare name, all the server accepts",
               mock.calls[0][1]["itemName"], "Alpha")
-        check("every command names the project folder",
-              X.same_file(mock.calls[0][1]["projectPath"], folder), True)
+        check("every command names the project's manifest",
+              X.same_file(mock.calls[0][1]["projectPath"], project), True)
         check("one item, one command", mock.names(), ["ReloadProjectItem"])
 
         code, doc = run("reload", "--discard", "--file", alpha, "--file", project)
@@ -2320,7 +2333,35 @@ def test_agent_server() -> None:
         code, doc = run("run")
         check("run reports a failed compile", (code, doc["outcome"]),
               (X.EX_PROJECT_ERRORS, "project_errors"))
+
+        def late_answer():
+            mock.write("XojoCompileErrors.json", {"errorCount": 0, "errors": []})
+            mock.write("XojoStack.json", {"stoppedBy": "exception", "stack": []})
+        mock.on_run = late_answer
+        code, doc = run("run")
+        check("a clean answer to an earlier compile does not hide a stop",
+              (code, doc["outcome"]), (X.EX_PROJECT_ERRORS, "stopped_in_debugger"))
+        mock.on_run = lambda: None
         mock.names()
+
+        unlink, answer = os.unlink, os.path.join(folder, "XojoCompileErrors.json")
+
+        def held(path, *a, **k):
+            if os.path.exists(path) and X.same_file(path, answer):
+                raise PermissionError(13, "held open", path)
+            return unlink(path, *a, **k)
+        os.unlink = held
+        try:
+            code, doc = run("analyze")
+            check("an answer file that cannot be deleted is still reported",
+                  (code, doc["outcome"], mock.names()),
+                  (0, "success", ["CompileProject"]))
+            code, _ = run("analyze")
+            check("but blocks the next command, which could not tell it from new",
+                  (code != 0, mock.names()), (True, []))
+        finally:
+            os.unlink = unlink
+        os.remove(answer)
 
         mock.compile_answer = {
             "errorCount": 1, "warningCount": 1,
@@ -2383,8 +2424,9 @@ def test_agent_server() -> None:
               (code, mock.names()), (X.EX_CONNECT, []))
         mock.unknown_items = set()
         code, _ = run("reload", "--discard", "--file", alpha, "--project", project)
-        check("unless --project names one", (code, mock.names()),
-              (0, ["ReloadProjectItem"]))
+        check("unless --project names one, by its manifest",
+              (code, X.same_file(mock.calls[0][1]["projectPath"], project),
+               mock.names()), (0, True, ["ReloadProjectItem"]))
         with open(other, "wb"):
             pass
         real = X.load_manifest
@@ -2443,6 +2485,14 @@ def test_agent_server() -> None:
             finally:
                 os.getuid = uid
         mock.write("XojoAgentServer.json", {"port": 9})
+        default = X.AGENT_DEFAULT_URL
+        set_global("AGENT_DEFAULT_URL", mock.url)
+        try:
+            code, _ = run("stop")
+            check("an out-of-date address file falls back to the default port",
+                  (code, mock.names()), (0, ["StopApp"]))
+        finally:
+            set_global("AGENT_DEFAULT_URL", default)
         code, _ = run("stop")
         check("no server falls back to IDE Communicator", code, X.EX_CONNECT)
         code, doc = run("stop", "--channel", "agent")
@@ -2456,6 +2506,85 @@ def test_agent_server() -> None:
             if v is not None:
                 os.environ[k] = v
         mock.close()
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def test_which_project() -> None:
+    """No command reopens a closed project or acts on somebody else's."""
+    print("\nwhich project (both mocks)")
+    import contextlib
+    folder = os.path.realpath(tempfile.mkdtemp())
+    project = os.path.join(folder, "Probe.xojo_project")
+    other = "/tmp/Elsewhere/Other.xojo_project"
+    old_open, old_cwd = X.open_client, os.getcwd()
+    saved = {k: os.environ.pop(k, None) for k in ("XOJOCTL_PORT", "XOJO_IPCPATH")}
+    ide, mock = MockIDE(), MockAgentServer(folder)
+
+    def opened(args, res):
+        return X.Client(ide.transport(), first_ceiling=5.0, reply_ceiling=5.0)
+
+    def manifest(agentic):
+        with open(project, "w", encoding="utf-8", newline="") as fh:
+            fh.write(_PROBE_MANIFEST + "AgenticMode=%s\r\n" % agentic)
+
+    def run(*argv):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            code = X.main(list(argv) + ["--json"])
+        return code, json.loads(out.getvalue())
+
+    try:
+        set_global("open_client", opened)
+        manifest("True")
+        mock.write("XojoAgentServer.json", {"port": mock.server.server_address[1]})
+        os.chdir(folder)
+
+        ide.version = "2026.04"
+        ide.window_count, ide.front_path, ide.titles = 1, other, ["Other"]
+        for argv in (("stop",), ("run",), ("analyze",), ("reload", "--discard")):
+            code, doc = run(*argv)
+            check("%s does not reopen a closed project" % argv[0],
+                  (code, project in doc["error"]["message"], mock.names()),
+                  (X.EX_NO_PROJECT, True, []))
+        ide.window_count, ide.front_path, ide.titles = 0, None, []
+        check("nor when nothing is open", (run("stop")[0], mock.names()),
+              (X.EX_NO_PROJECT, []))
+        ide.window_count, ide.front_path, ide.titles = 2, other, ["Other", "Probe"]
+        code, doc = run("stop")
+        check("a project open behind another is reached",
+              (code, doc["connection"]["transport"], mock.names()),
+              (0, "agent_server", ["StopApp"]))
+        ide.window_count, ide.front_path, ide.titles = 1, project, ["Renamed"]
+        check("the front project is known by its path", (run("stop")[0], mock.names()),
+              (0, ["StopApp"]))
+        ide.front_path, ide.titles, ide.version = other, ["Other"], "2026.03"
+        check("another IDE version's windows prove nothing",
+              (run("stop")[0], mock.names()), (0, ["StopApp"]))
+
+        ide.version = "2026.04"
+        for argv in (("reload", "--discard", "--changed"), ("analyze", "--item", "App")):
+            n0 = len(ide.scripts)
+            code, doc = run(*argv)
+            check("%s refuses another project in front" % " ".join(argv),
+                  (code, other in doc["error"]["message"],
+                   any("Reload" in s or "CheckProject" in s for s in ide.scripts[n0:])),
+                  (X.EX_USAGE, True, False))
+        manifest("False")
+        for argv in (("reload", "--discard"), ("run",), ("analyze",)):
+            check("so does %s outside Agentic Mode" % argv[0], run(*argv)[0], X.EX_USAGE)
+        ide.front_path = project
+        check("the project in front is analyzed", run("analyze")[0], 0)
+        os.chdir(old_cwd)
+        ide.front_path = other
+        check("outside any project the front one is meant", run("analyze")[0], 0)
+    finally:
+        os.chdir(old_cwd)
+        set_global("open_client", old_open)
+        for k, v in saved.items():
+            if v is not None:
+                os.environ[k] = v
+        mock.close()
+        ide.close()
         shutil.rmtree(folder, ignore_errors=True)
 
 
@@ -2495,6 +2624,7 @@ def main() -> int:
     test_render_output_with_warning()
     test_command_flows()
     test_agent_server()
+    test_which_project()
     test_client()
     print("\n%d passed, %d failed" % (PASS, FAIL))
     return 1 if FAIL else 0

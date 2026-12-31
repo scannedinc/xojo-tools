@@ -116,7 +116,7 @@ A project in Agentic Mode needs the reload too. The IDE reloads changed files it
 
 ### Use the agent server
 
-Xojo 2026r4 has a second way in, the agent server, for projects in Agentic Mode. `xojoctl` uses it on its own for `status`, `version`, `reload`, `analyze`, `run` and `stop`, and uses IDE Communicator for everything else, including `analyze --project`. Run these commands from the project's folder, or pass `--project PATH`. To choose yourself, pass `--channel agent` or `--channel ide`.
+Xojo 2026r4 has a second way in, the agent server, for projects in Agentic Mode. `xojoctl` uses it on its own for `status`, `version`, `reload`, `analyze`, `run` and `stop`, and uses IDE Communicator for everything else, including `analyze --project PATH --discard`. Run these commands from the project's folder, or pass `--project PATH`. To choose yourself, pass `--channel agent` or `--channel ide`.
 
 Over this channel, `run` also tells you when the app fails to compile or stops in the debugger:
 
@@ -145,6 +145,8 @@ ok no errors, no warnings
 Errors exit 1. Warnings alone exit 0. Add `-W` to make warnings exit 1 too.
 
 Analyze one item instead of the whole project with `--item MyClass`.
+
+`xojoctl` analyzes the project whose folder you are in, or the one you name with `--project PATH`. It must be open, and over IDE Communicator it must be the front project. Outside any project's folder, the front project is analyzed. `run` and `reload` choose the project the same way.
 
 `xojoctl analyze --project ~/Projects/MyApp.xojo_project --discard` runs the whole checkpoint as one command. It opens the project fresh from disk, analyzes it, and closes it without saving. If a stale copy of that project is already open, it closes that copy first. It never closes a different project. The closes discard unsaved changes, so the command requires `--discard`. If the final close fails after a clean analyze, the command exits 4; after errors the analyze exit code stands, and `session.closed: false` in the JSON says the project is still open. Either way the document carries a `session_not_closed` note, because a project left open is not safe to edit.
 
@@ -189,7 +191,7 @@ Branch on `ok` and `exit_code`:
 | 3 | Timed out waiting for the IDE |
 | 4 | The result is incomplete and you should not trust it |
 | 5 | `xojoctl` sent a script the IDE rejected. This is a bug here |
-| 6 | No project is open |
+| 6 | No project is open, or not the one you mean |
 | 64 | You used a flag or value the tool does not accept, or asked this IDE for something its version cannot do |
 
 The full JSON schema is in [JSON output](references/json-output.md).

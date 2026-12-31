@@ -111,6 +111,10 @@ def apply_classification(res: Result, cl: Classification,
     res.outcome, res.summary = "success", "no errors, no warnings"
 
 
+# The agent server has answered by then, so the IDE is up and not cold.
+OPEN_CHECK_TIMEOUT = 10.0
+
+
 def _project_option(args: argparse.Namespace) -> Optional[str]:
     raw = getattr(args, "project", None)
     return project_argument(raw) if raw is not None else None
@@ -127,16 +131,59 @@ def _agent_for(args: argparse.Namespace, res: Result,
     """The agent server for the project this command means, or None."""
     if getattr(args, "channel", "ide") == "ide":
         return None
-    server = agent_channel(args, res,
-                           _project_option(args) or find_project(files))
+    project = _project_option(args) or find_project(files)
+    server = agent_channel(args, res, project)
     res.result.pop("commands", None)
+    if server and _known_closed(args, res, project):
+        raise NoProjectOpen(
+            "%s is not open in the Xojo IDE, and an agent server command would "
+            "open it.\nOpen it first if you want that:  %s open PATH"
+            % (project, INVOCATION))
     return server
 
 
+def _known_closed(args: argparse.Namespace, res: Result, project: str) -> bool:
+    """Whether the IDE certainly does not have PROJECT open.
+
+    The agent server cannot say, so IDE Communicator is asked. It gives a path
+    for the front project only: any other window whose title could be the
+    project's counts as open, and so does no usable answer.
+    """
+    probe = Result("projects")
+    limits = {k: min(getattr(args, k, OPEN_CHECK_TIMEOUT), OPEN_CHECK_TIMEOUT)
+              for k in ("timeout", "warm_timeout")}
+    try:
+        client = open_client(
+            argparse.Namespace(**dict(vars(args), quiet=True, **limits)), probe)
+        try:
+            health_check(client, probe)
+            # Two IDE versions can run at once, each with its own projects.
+            if probe.ide.get("version") != res.ide.get("version"):
+                return False
+            count = project_window_count(client)
+            if not count:
+                return count == 0
+            if _same_project_path(_front_project_path(client), project):
+                return False
+            titles = reply_text(client, client.exchange(script_list_windows()))
+        finally:
+            client.close()
+    except (XojoError, OSError):
+        return False
+
+    def plain(text: str) -> str:
+        return unicodedata.normalize("NFC", text).casefold()
+
+    name = os.path.splitext(os.path.basename(project))[0]
+    return bool(titles) and plain(name) not in plain(titles)
+
+
 def _check_front_project(args: argparse.Namespace, client: Client,
-                         action: str) -> None:
-    """IDE Communicator acts on the front project, so --project must be it."""
-    wanted = _project_option(args)
+                         action: str, files: Sequence[str] = ()) -> None:
+    """IDE Communicator acts on the front project, so it must be the one meant."""
+    if not hasattr(args, "project"):
+        return
+    wanted = _project_option(args) or find_project(files)
     if wanted is None:
         return
     front = _front_project_path(client)
@@ -144,7 +191,7 @@ def _check_front_project(args: argparse.Namespace, client: Client,
         raise XojoError(
             "%s acts on the front project over IDE Communicator, and that is "
             "%s, not %s.\nBring it to the front with '%s projects --select "
-            "TITLE', or open it." % (action, front or "one never saved",
+            "TITLE', or open it. To use another project, pass --project PATH." % (action, front or "one never saved",
                                     wanted, INVOCATION))
 
 
@@ -204,7 +251,7 @@ def _agent_analyze(args: argparse.Namespace, res: Result,
                                % (answer_path, ceiling))
         time.sleep(AGENT_POLL)
         answer = read_answer(answer_path)
-    discard_file(answer_path)
+    discard_file(answer_path, strict=False)
     res.result = {"scope": "project", "item": None, "complete": True,
                   "mechanism": "compile_project"}
     apply_classification(res, compile_classification(answer),
@@ -220,20 +267,18 @@ def cmd_analyze(args: argparse.Namespace, res: Result) -> None:
         # diagnostics the caller never asked about.
         raise XojoError("--item requires a non-empty item name")
     project = getattr(args, "project", None)
-    if project is not None and not getattr(args, "discard", False):
-        raise XojoError(
-            "analyze --project runs a bracketed session that ends in a "
-            "discarding close, and discard-closes a stale already-open copy "
-            "of the project first.\nPass --discard to confirm.")
-    if getattr(args, "discard", False) and project is None:
+    discard = getattr(args, "discard", False)
+    if discard and project is None:
         raise XojoError("--discard only means something with --project")
-    path = _validated_project_path(project, "--project") if project else None
+    # --discard is what asks for the session; without it --project only names
+    # the open project to analyze.
+    path = _validated_project_path(project, "--project") if discard else None
     if path:
         res.project = {"identified": True, "path": path, "reason": None}
     session: Optional[Dict[str, Any]] = None
     started = time.monotonic()
     wall = time.time()
-    # --project promises to close the project, which the agent server cannot.
+    # A session closes the project, which the agent server cannot.
     if not item and not path:
         server = _agent_for(args, res)
         if server:
@@ -254,6 +299,8 @@ def cmd_analyze(args: argparse.Namespace, res: Result) -> None:
                 return          # a fatal load classified itself
             opened = True
         require_project(client, res, "analyze")
+        if not path:
+            _check_front_project(args, client, "analyze")
         script = (script_analyze_item(item) if item
                   else script_analyze_project())
         ex = client.exchange(script, ceiling=getattr(args, "analyze_timeout", WORK_CEILING))
@@ -713,9 +760,13 @@ def _agent_run(res: Result, server: AgentServer) -> None:
     while True:
         failed = read_answer(errors_path)
         if failed is not None:
-            discard_file(errors_path)
-            apply_classification(res, compile_classification(failed), False)
-            return
+            discard_file(errors_path, strict=False)
+            verdict = compile_classification(failed)
+            # RunProject writes errors only. A clean file is the late answer
+            # to an earlier CompileProject.
+            if verdict.verdict is Verdict.ERRORS:
+                apply_classification(res, verdict, False)
+                return
         stopped = read_answer(stack_path)
         if stopped is not None or time.monotonic() >= deadline:
             break
@@ -1184,7 +1235,7 @@ def cmd_reload(args: argparse.Namespace, res: Result) -> None:
                                   ide_version=raw or None))
             changed = False
         require_project(client, res, "reload")
-        _check_front_project(args, client, "reload")
+        _check_front_project(args, client, "reload", files)
         path = _front_project_path(client)
         res.project["path"] = path
         targets = _reload_targets(path, items, files)

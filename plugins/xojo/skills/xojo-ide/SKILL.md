@@ -18,10 +18,10 @@ This skill controls a running Xojo IDE through `xojoctl`, a Python tool that spe
 
 ## Run xojoctl
 
-Run the `scripts/xojoctl` folder with Python, from this skill's folder or by its full path:
+Run the `scripts/xojoctl` folder with Python, by its full path, from the folder of the project you work on. The working directory is how it knows which project you mean:
 
 ```sh
-python3 scripts/xojoctl status
+python3 /path/to/this/skill/scripts/xojoctl status
 ```
 
 Run `status` first: it confirms the IDE is reachable before you spend a long command on it. Add `--json` to every command you parse; you get exactly one JSON document on stdout even when the command fails. Run a command with `--help` for its flags.
@@ -35,7 +35,7 @@ Run `status` first: it confirms the IDE is reachable before you spend a long com
 | `save` | Save the front project without a prompt |
 | `close` | Close the front project (`--save` or `--discard`) |
 | `reload` | Reload edited items (`--file PATH`, repeatable), every changed file (`--changed`), or the whole project from disk (`--discard` required; per-item needs Xojo 2026r3, older IDEs reload the whole project) |
-| `analyze` | Run Analyze Project and report errors and warnings (`--project PATH --discard` opens it fresh from disk and closes it afterward) |
+| `analyze` | Run Analyze Project and report errors and warnings (`--project PATH` names the open project; adding `--discard` opens it fresh from disk and closes it afterward) |
 | `build` | Build for one or more targets |
 | `run` | Run the project in the IDE debugger |
 | `stop` | Stop the running project |
@@ -46,9 +46,9 @@ Run `status` first: it confirms the IDE is reachable before you spend a long com
 
 ## The two channels
 
-`xojoctl` picks the channel itself. It uses the **agent server** for `status`, `version`, `reload`, `analyze`, `run` and `stop` when both are true: the running IDE is Xojo 2026r4 or later, and the project's `.xojo_project` says `AgenticMode=True`. It uses **IDE Communicator** in every other case, and always for `analyze --project`, `analyze --item`, `reload --changed`, and the other commands, such as `build` and `script`.
+`xojoctl` picks the channel itself. It uses the **agent server** for `status`, `version`, `reload`, `analyze`, `run` and `stop` when both are true: the running IDE is Xojo 2026r4 or later, and the project's `.xojo_project` says `AgenticMode=True`. It uses **IDE Communicator** in every other case, and always for `analyze --project PATH --discard`, `analyze --item`, `reload --changed`, and the other commands, such as `build` and `script`.
 
-- **Run commands from the project's folder, or pass `--project PATH`** to `run`, `stop`, `reload` and `agent`. The agent server acts on the project you name, not on the frontmost one. `reload --file` finds the project from the file. When several projects share that file, name one with `--project`.
+- **Run commands from the project's folder, or pass `--project PATH`** to `run`, `stop`, `reload`, `analyze` and `agent`. The agent server acts on the project you name, not on the frontmost one. Over IDE Communicator, `run`, `reload` and `analyze` refuse when a different project is in front. Neither channel opens a closed project for you, except through `agent`: run `open` first. `reload --file` finds the project from the file. When several projects share that file, name one with `--project`.
 - **Prefer `xojoctl` to calling the server with `curl`.** The project's own `XOJO-AGENT-SERVER.md` describes the raw commands. `xojoctl` sends the same ones, waits for the outcome, and falls back on an older IDE.
 - **For anything else the server offers, use `agent`.** `xojoctl agent` lists the commands. `xojoctl agent AddProjectItem 'sourceCode=Class Customer'` adds an item at the top level, and `xojoctl agent GetMessages startIndex=0` reads the Messages pane, with the app's `System.DebugLog` output. `AddProjectItem` and `RemoveProjectItem` save the project, so reload your own disk edits first.
 - **Do not turn Agentic Mode on yourself.** The user does that, with File > Agentic Mode. Outside the mode, `xojoctl` works over IDE Communicator.

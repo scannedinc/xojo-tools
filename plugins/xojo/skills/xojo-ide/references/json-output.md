@@ -65,7 +65,7 @@ The IDE's own shapes are awkward, so `xojoctl` normalizes them.
 
 ## What `result` adds for some commands
 
-- **`analyze --project` adds `result.session`**: `{project, was_open, closed}`, plus `open_issues: true` when the project loaded with non-fatal complaints. `closed: false` means the bracketed session left the project open in the IDE — every such document also carries a `session_not_closed` note, and a clean analyze is promoted to exit 4. Do not edit project files on disk while `closed` is `false`.
+- **`analyze --project PATH --discard` adds `result.session`**: `{project, was_open, closed}`, plus `open_issues: true` when the project loaded with non-fatal complaints. `closed: false` means the bracketed session left the project open in the IDE — every such document also carries a `session_not_closed` note, and a clean analyze is promoted to exit 4. Do not edit project files on disk while `closed` is `false`.
 - **`reload` adds `result.mechanism`** and a few related fields.
   - `result.mechanism` is one of four values:
     - `"reload_project_item"`: Xojo 2026r3's `ReloadProjectItem` reloaded just the named items.
@@ -99,7 +99,7 @@ The IDE's own shapes are awkward, so `xojoctl` normalizes them.
 | 3 | Timed out waiting for a reply |
 | 4 | The result is incomplete. The reply could not be interpreted, a build's completion went unconfirmed, or a bracketed `analyze --project` session could not close the project after an otherwise clean analyze — in that case the diagnostics are complete and `result.session.closed` is `false` |
 | 5 | The IDE rejected the script `xojoctl` sent. This is a bug in `xojoctl` |
-| 6 | No project is open. The IDE answered, but there is nothing to act on |
+| 6 | No project is open, or not the one you mean. The IDE answered, but there is nothing to act on |
 | 64 | You used a flag or value the tool does not accept, or asked this IDE for something its version cannot do |
 | 130 | Interrupted (Ctrl-C) before the command finished; the IDE may still be working on it |
 

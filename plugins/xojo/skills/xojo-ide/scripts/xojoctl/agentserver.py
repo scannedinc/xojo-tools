@@ -238,8 +238,9 @@ class AgentServer:
              **params: Any) -> Dict[str, Any]:
         """Run one command, waiting while the IDE says it is busy."""
         body = dict(params)
-        if self.folder:
-            body["projectPath"] = self.folder
+        if self.project:
+            # The manifest, not its folder: a folder can hold several.
+            body["projectPath"] = self.project
         deadline = time.monotonic() + (self.ceiling if ceiling is None else ceiling)
         told = False
         while True:
@@ -302,15 +303,22 @@ def agent_channel(args: argparse.Namespace, res: Result,
         return None
     hint = None if getattr(args, "quiet", False) else (
         lambda text: _stderr_note("  %s" % text))
-    server = AgentServer(agent_url(project if is_agentic(project) else None),
-                         res, project if needs_project else None,
-                         getattr(args, "warm_timeout", REPLY_CEILING), hint)
-    try:
-        about = server.describe()
-    except (TransportUnavailable, ProtocolError, ReplyTimeout):
-        res.raw["messages"].clear()
+    # The address file can be out of date, so the default port is tried too.
+    urls = dict.fromkeys((agent_url(project if is_agentic(project) else None),
+                          AGENT_DEFAULT_URL))
+    failure: Optional[XojoError] = None
+    for url in urls:
+        server = AgentServer(url, res, project if needs_project else None,
+                             getattr(args, "warm_timeout", REPLY_CEILING), hint)
+        try:
+            about = server.describe()
+            break
+        except (TransportUnavailable, ProtocolError, ReplyTimeout) as exc:
+            res.raw["messages"].clear()
+            failure = failure or exc
+    else:
         if forced:
-            raise
+            raise failure
         return None
     version = about.get("XojoVersion")
     res.ide["version"] = sanitize(str(version)) if version else None
@@ -329,12 +337,19 @@ def agent_channel(args: argparse.Namespace, res: Result,
 # --------------------------------------------------------------------------
 
 
-def discard_file(path: str) -> None:
-    """An old answer file reads exactly like a new one."""
+def discard_file(path: str, strict: bool = True) -> None:
+    """An old answer file reads exactly like a new one.
+
+    Not strict once the answer has been read: Windows can hold the file open,
+    and the next command deletes it before it asks.
+    """
     try:
         os.unlink(path)
     except FileNotFoundError:
         pass
+    except OSError:
+        if strict:
+            raise
 
 
 def read_answer(path: str) -> Optional[Dict[str, Any]]:

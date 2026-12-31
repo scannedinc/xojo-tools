@@ -35,12 +35,12 @@ See [Platform support](platforms.md) for how discovery works.
 
 ## The agent server
 
-Xojo 2026r4 and later also answer HTTP on this computer, by default at `http://localhost:14737/xojo`. `XojoAgentServer.json` beside the manifest gives the address once the first command has run. A `GET` lists the commands. Each command is a `POST` to `<address>/<Command>` with a JSON object that holds `projectPath`. The full description is in the `xojo` skill's `references/xojo-file-formats/agentic-mode.md`.
+Xojo 2026r4 and later also answer HTTP on this computer, by default at `http://localhost:14737/xojo`. `XojoAgentServer.json` beside the manifest gives the address once the first command has run. A `GET` lists the commands. Each command is a `POST` to `<address>/<Command>` with a JSON object that holds `projectPath`. `xojoctl` sends the manifest's path there, since a folder can hold several manifests. The full description is in the `xojo` skill's `references/xojo-file-formats/agentic-mode.md`.
 
 Measured on Xojo 2026r4 on macOS:
 
 - **The two channels exclude each other.** While an IDE Communicator client is connected, every command gets HTTP 503 and a suggestion to retry in 120 seconds. The server is free again as soon as the client leaves, so `xojoctl` tries every two seconds. A `GET` always works.
-- **A command turns Agentic Mode on** for the project it names, opens the project if it is closed, and writes the instruction files beside the manifest. `xojoctl` therefore sends nothing for a project whose manifest does not already say `AgenticMode=True`.
+- **A command turns Agentic Mode on** for the project it names, opens the project if it is closed, and writes the instruction files beside the manifest. `xojoctl` therefore sends nothing for a project whose manifest does not already say `AgenticMode=True`. Before `run`, `stop`, `reload` and `analyze` it also asks IDE Communicator whether the project is open, because the server cannot say. A window whose title contains the project's name counts as open, so a project with a similar name can hide a closed one.
 - **`ReloadProjectItem` takes the bare item name.** It refuses `Folder.Class` and `Module.Class`, which the IDE Script function of the same name accepts, and it refuses the Build Automation item. A refusal that starts `Could not reload` means the IDE does not have the item. `Unable to reload` means it cannot read the file. Both advise reloading the whole project, but with an unreadable file that shows a Missing Files dialog and loads the project without the item.
 - **`CompileProject` answers at once and leaves its result in `XojoCompileErrors.json`.** An old file looks like a new one, so `xojoctl` deletes it before and after.
 - **`RunProject` answers after the compile and the launch.** A stop in the debugger writes `XojoStack.json` one to several seconds later. `xojoctl run` waits five seconds for it. A later stop is not reported, so check for that file while the app runs.

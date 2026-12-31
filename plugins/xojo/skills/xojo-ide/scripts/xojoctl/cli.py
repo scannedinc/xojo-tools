@@ -88,6 +88,7 @@ COMMAND_EXAMPLES = {
     "analyze": ("analyze",
                 "analyze --json | jq '.counts'",
                 "analyze --severity errors -W",
+                "analyze --project MyApp.xojo_project",
                 "analyze --project MyApp.xojo_project --discard"),
     "build": ("build --target darwin-arm64",
               "build -t 9 -t 24 --stop-on-error"),
@@ -331,11 +332,13 @@ def build_parser() -> argparse.ArgumentParser:
                         "project takes far longer than a small one"
                         % WORK_CEILING)
     s.add_argument("--project", metavar="PATH",
-                   help="open PATH fresh from disk, analyze it, and close it "
-                        "without saving (requires --discard); always uses "
-                        "IDE Communicator")
+                   help="the open project to analyze (default: the one whose "
+                        "folder you are in); on IDE Communicator it must be "
+                        "the front project")
     s.add_argument("--discard", action="store_true",
-                   help="confirm that --project discards unsaved changes")
+                   help="with --project: open it fresh from disk, analyze it, "
+                        "and close it without saving, which discards unsaved "
+                        "changes; always uses IDE Communicator")
     s.set_defaults(func=cmd_analyze)
 
     s = sub.add_parser("build", parents=[conn, out, pol],
@@ -522,7 +525,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                      "remedy": _connect_remedy()}
     except NoProjectOpen as exc:
         res.ok, res.outcome, res.exit_code = False, "no_project_open", EX_NO_PROJECT
-        res.summary = "no project is open in the Xojo IDE"
+        res.summary = "the project to act on is not open in the Xojo IDE"
         res.error = {"code": "no_project_open", "message": str(exc),
                      "remedy": ["Open a project: %s open <path>.xojo_project"
                                 % INVOCATION,
