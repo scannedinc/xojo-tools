@@ -89,7 +89,7 @@ xojoctl open ~/Projects/MyApp.xojo_project
 xojoctl close --save
 ```
 
-`close --discard` throws away unsaved changes. Typing `--discard` is the confirmation, like the `-f` in `rm -f`; the tool never prompts.
+`close --discard` throws away unsaved changes. Typing `--discard` is the confirmation, like the `-f` in `rm -f`. `close --save` keeps the project open, and exits 64, when the save did not happen, for example because someone cancelled Xojo's save dialog.
 
 `xojoctl reload --discard` re-reads the front project from disk. Pass `--file PATH` once for each file you edited, and on Xojo 2026r3 or later only those project items are reloaded, through 2026r3's `ReloadProjectItem`. `--item NAME` names an item directly, by its dotted Navigator path (`Utils.Customer`) or bare name.
 

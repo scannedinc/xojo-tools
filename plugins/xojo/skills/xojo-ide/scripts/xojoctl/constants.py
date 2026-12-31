@@ -117,6 +117,7 @@ ANALYZE_SENTINEL = "__xojoctl_analyze_complete__"
 ANALYZE_ITEM_MISSING = "__xojoctl_item_not_found__"
 BUILD_SENTINEL = "__xojoctl_build_complete__"
 RELOAD_ITEM_MISSING = "__xojoctl_reload_item_not_found__"
+CLOSE_NOT_SAVED = "__xojoctl_close_not_saved__"
 RELOAD_NO_PATH = "__xojoctl_reload_no_path__"
 RELOAD_KEEPER_FAILED = "__xojoctl_reload_keeper_failed__"
 
@@ -184,6 +185,7 @@ __all__ = [
     "ANALYZE_SENTINEL",
     "BUILD_CEILING",
     "BUILD_SENTINEL",
+    "CLOSE_NOT_SAVED",
     "CONNECT_RETRY_INTERVAL",
     "CONNECT_RETRY_SECONDS",
     "CONNECT_TIMEOUT",

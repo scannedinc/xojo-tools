@@ -1041,12 +1041,6 @@ def _ide_quit(before: "set") -> bool:
 
 def cmd_close(args: argparse.Namespace, res: Result) -> None:
     before = _ide_pids()
-    if args.save and before:
-        # If Xojo quits, the reply that confirms the save is lost with it.
-        cmd_save(args, res)
-        if not res.ok:
-            return
-    res.ide = {"version": None}
     try:
         _close_front(args, res)
     except (XojoError, OSError):
@@ -1054,6 +1048,10 @@ def cmd_close(args: argparse.Namespace, res: Result) -> None:
         if not res.ide.get("version") or not _ide_quit(before):
             raise
     else:
+        if res.result["output"] == CLOSE_NOT_SAVED:
+            raise XojoError("the project was not saved, so it is still open "
+                            "and nothing was lost. Save it in Xojo, or close "
+                            "it with --discard.")
         if res.ok or not _ide_quit(before):
             return
     res.ok, res.outcome, res.exit_code = True, "success", EX_OK

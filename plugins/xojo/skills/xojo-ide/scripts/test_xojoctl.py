@@ -386,6 +386,7 @@ class MockIDE:
         self.open_is_noop = False    # OpenFile silently does nothing
         self.open_raises_stale = False   # OpenFile raises a copy, count stays
         self.close_fails = False     # CloseProject replies a scriptError
+        self.save_cancelled = False  # close --save leaves the project open
         self.close_drops = False     # CloseProject drops the connection
         self.reload_items = {"window1"}  # what ReloadProjectItem finds (lowercase)
         self.reload_load_error = False   # ReloadProject sends a bare loadError
@@ -544,7 +545,7 @@ class MockIDE:
             self._send(conn, {"tag": tag, "response": "".join(
                 t + "\t" for t in self.titles)})
             return
-        if "WindowCount" in script:
+        if "WindowCount" in script and "CloseProject" not in script:
             self._send(conn, {"tag": tag, "response": str(self.window_count)})
             return
         if "ProjectShellPath" in script:
@@ -560,7 +561,10 @@ class MockIDE:
                 self.window_count += 1
             self._send(conn, {"tag": tag, "response": "opened"})
             return
-        if "CloseProject(False)" in script:
+        if "CloseProject(" in script:
+            if self.save_cancelled and "SaveFile" in script:
+                self._send(conn, {"tag": tag, "response": X.CLOSE_NOT_SAVED})
+                return
             if self.close_drops:
                 conn.shutdown(socket.SHUT_RDWR)
                 return
@@ -1372,17 +1376,19 @@ def test_usage_json() -> None:
 def test_close_semantics() -> None:
     """CloseProject(prompt As Boolean = True) -- the flag is PROMPT, not save.
 
-    True shows a dialog asking whether to save, which parks a modal in front of
-    nobody during automation; it can never save. So --save must run SaveFile
-    first and then close with prompt=False.
+    True asks whether to save, but only when changes remain; it can never save.
+    So --save runs SaveFile first and closes with prompt=True, which protects
+    the changes when the save was cancelled.
     """
     print("\nclose semantics")
     save = X.script_close_project(True)
     disc = X.script_close_project(False)
     check("--save saves first", 'DoCommand("SaveFile")' in save, True)
-    check("--save still closes without prompting", "CloseProject(False)" in save, True)
-    check("--save never passes True (which would prompt)",
-          "CloseProject(True)" in save, False)
+    check("--save asks before it loses changes that were not saved",
+          ("CloseProject(True)" in save, "CloseProject(False)" in save),
+          (True, False))
+    check("--save reports a project that stayed open",
+          X.CLOSE_NOT_SAVED in save, True)
     check("--discard does not save", 'DoCommand("SaveFile")' in disc, False)
     check("--discard closes without prompting", "CloseProject(False)" in disc, True)
 
@@ -1675,13 +1681,14 @@ def test_analyze_session() -> None:
                   (res.exit_code, res.result["session"]["closed"],
                    quit_note(res)), (0, True, True))
         ide.window_count, ide.front_path = 1, proj
-        n0 = len(ide.scripts)
         res = close(save=True)
-        check("close --save: the save is confirmed before Xojo can quit",
-              (res.exit_code, quit_note(res),
-               [("SaveFile" in s, "CloseProject" in s) for s in ide.scripts[n0:]
-                if "SaveFile" in s]),
-              (0, True, [(True, False), (True, True)]))
+        check("close --save: Xojo quitting is a success",
+              (res.exit_code, quit_note(res)), (0, True))
+        ide.save_cancelled = True
+        check_raises("close --save: a cancelled save is an error",
+                     lambda: close(save=True), X.XojoError)
+        check("close --save: and leaves the project open", ide.window_count, 1)
+        ide.save_cancelled = False
         set_global("all_pids", set)
         check_raises("close: a failed process list does not prove a quit",
                      close, X.XojoError)

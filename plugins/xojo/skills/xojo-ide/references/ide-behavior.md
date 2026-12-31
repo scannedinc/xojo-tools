@@ -73,9 +73,9 @@ Xojo runs as a single instance, so several open projects share one connection. `
 
 ## Closing takes a prompt flag, not a save flag
 
-Xojo's `CloseProject(prompt As Boolean = True)` shows a dialog when `prompt` is true. During automation that parks a modal dialog in front of nobody. `CloseProject` can never save.
+Xojo's `CloseProject(prompt As Boolean = True)` shows a dialog when `prompt` is true. It does so only when the project has unsaved changes. `CloseProject` can never save.
 
-So `xojoctl close --save` runs `SaveFile` first and then closes with `prompt=False`. `--discard` closes and loses your changes; typing it is the confirmation.
+So `xojoctl close --save` runs `SaveFile` first and then closes with `prompt=True`. After a successful save that asks nothing. `SaveFile` can itself show a dialog, for example when the license cannot save projects in text format, and a cancelled save looks like a successful one to a script. The prompt then keeps the changes from being lost: `xojoctl` sees that the project is still open and exits 64. `--discard` closes and loses your changes; typing it is the confirmation.
 
 ## To pick up edits made outside the IDE, reload or close-and-reopen
 

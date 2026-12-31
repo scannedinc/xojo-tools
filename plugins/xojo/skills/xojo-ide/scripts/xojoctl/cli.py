@@ -463,11 +463,11 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser(
         "close", parents=[conn, out],
         help="close the front project",
-        description="Xojo's CloseProject takes a PROMPT flag, not a save flag, "
-                    "and prompting would park a modal dialog in front of nobody. "
-                    "xojoctl therefore never prompts: --save runs SaveFile first, "
-                    "and --discard closes and loses changes -- typing --discard "
-                    "IS the confirmation.")
+        description="--save saves the project, then closes it. Xojo asks only "
+                    "if changes remain after the save, and a project that was "
+                    "not saved stays open. --discard closes without asking "
+                    "and loses changes -- typing --discard IS the "
+                    "confirmation.")
     g = s.add_mutually_exclusive_group(required=True)
     g.add_argument("--save", action="store_true",
                    help="save the project, then close it")

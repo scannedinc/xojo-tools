@@ -155,14 +155,23 @@ def script_close_project(save: bool) -> str:
         True  -> show a dialog asking whether to save   <- hangs automation
         False -> close silently, DISCARDING any changes
 
-    So CloseProject alone can never save. To save we must DoCommand("SaveFile")
-    first and then close with prompt=False. Passing True from a script would
-    park a modal dialog in front of a user who is not there.
+    So CloseProject alone can never save: SaveFile runs first. SaveFile can
+    show a dialog (Save As, or a license that cannot save text projects), and
+    cancelling it looks like success. True closes a saved project silently and
+    asks only when changes remain, so a cancelled save cannot lose them. A
+    project still open afterward was not saved (verified on 2026r2, Windows).
     """
-    steps = ['DoCommand("SaveFile")'] if save else []
-    steps.append("CloseProject(False)")
-    steps.append("Print %s" % xojo_string_literal("closed"))
-    return "\n".join(steps)
+    closed = "Print %s" % xojo_string_literal("closed")
+    if not save:
+        return "CloseProject(False)\n" + closed
+    return ("Dim n As Integer = WindowCount\n"
+            'DoCommand("SaveFile")\n'
+            "CloseProject(True)\n"
+            "If WindowCount < n Then\n"
+            "%s\n"
+            "Else\n"
+            "Print %s\n"
+            "End If" % (closed, xojo_string_literal(CLOSE_NOT_SAVED)))
 
 
 def script_reload_project() -> str:
