@@ -11,7 +11,7 @@ None of these files is a project item. The manifest states no row for them, and 
 | `XOJO-AGENT-SERVER.md` | IDE, 2026r4 and later | persistent, IDE-owned | instructions for the agent server |
 | `XOJO-SOURCE-FORMAT.md` | IDE, 2026r4 and later | persistent, IDE-owned | instructions for adding an item through the agent server |
 | `XojoAgentServer.json` | IDE, 2026r4 and later | per machine | address of the agent server |
-| `XojoCompileErrors.json` | IDE, 2026r4 and later | transient | errors and warnings from a requested compile or run |
+| `XojoCompileErrors.json` | IDE, 2026r4 and later | transient | errors and warnings from a compile, a run or Analyze Project |
 | `XojoStack.json` | IDE, 2026r4 and later | transient | where the running application stopped in the debugger |
 | `XojoRunProject.txt` | agent | transient | request to run the project |
 | `XojoCompileErrors.txt` | IDE, 2026r3 | transient | compile errors from the requested run |
@@ -146,7 +146,7 @@ A successful response is `{"ok":true,"message":...}`, with a `result` when the c
 
 ### `XojoCompileErrors.json`
 
-`CompileProject` always writes this file once the compile has finished, so a clean project gives one with two zero counts. `RunProject` and the file-based run request write it only when the compile fails. An old file looks like a new one, so a client deletes it before each request.
+`CompileProject` always writes this file once the compile has finished, so a clean project gives one with two zero counts. In Agentic Mode the IDE also writes it when Analyze Project is run through IDE Communicator with `DoCommand("CheckProjectErrors")`; with the mode off, that command writes no file. `RunProject` and the file-based run request write it only when the compile fails. An old file looks like a new one, so a client deletes it before each request.
 
 ```json
 {
@@ -179,7 +179,21 @@ A successful response is `{"ok":true,"message":...}`, with a `result` when the c
 }
 ```
 
-The IDE writes the object on one line. `line` counts from 1 within the member's body, and `code` is that line without its indentation. `matchStart` counts from 0 within `code` and, with `matchLength`, marks the text in `match`. An entry that marks nothing has `-1`, `0` and an empty string.
+The IDE writes the object on one line. `line` counts from 1 within the member's body, with 0 for its declaration, and `code` is that line without its indentation.
+
+`matchStart` and `matchLength` mark a region of `code`. Both count bytes of its UTF-8 form, not characters, and `matchStart` counts from 0. In `Dim s As String = "café" + Str(box.ListCount)`, `ListCount` starts at character 35, and its `matchStart` is 36. The values take these forms:
+
+| `matchStart` | `matchLength` | Region |
+| --- | --- | --- |
+| 0 or more | the region's length | starts at `matchStart` |
+| `-1` | 1 or more: the region's length plus one | starts at the beginning of `code` |
+| `-1` | `0` | none; the entry marks nothing |
+
+In the first two forms, `matchStart + matchLength` is the end of the region. A region at the beginning of `code` can have either form: `box.DeleteAllRows` gives `-1` and `18`, and `UndefinedThing(1)` gives `0` and `14`.
+
+A region is not always the name that `message` is about. It can cover the expression or statement around that name, and can stop before a closing parenthesis: a warning about the first `Cell` in `own.Cell(1, 2) = box.Cell(0, 0)` marks `own.Cell(1, 2`, and one about the second marks `own.Cell(1, 2) = box.Cell(0, 0`.
+
+`match` is not a reliable copy of the region. It is empty whenever `matchStart` is `-1`. Otherwise it is cut from `code` as if the two values counted characters, so it is wrong when a non-ASCII character comes before the region's end: `istCount)` in the `café` example, and empty when `matchStart + matchLength` is more than the number of characters in `code`. A reader should ignore `match` and take the region from the UTF-8 bytes of `code`.
 
 ### `XojoStack.json`
 
