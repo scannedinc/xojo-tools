@@ -77,9 +77,6 @@ DEFAULT_ASSETS = SKILL_DIR / "assets" / "monkeybreadsoftware.de"
 DEFAULT_REFERENCES = SKILL_DIR / "references" / "documentation"
 SYNC_STATE_NAME = "sync-state.json"
 BUILD_STATE_NAME = "build-state.json"
-USER_AGENT = (
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0 Safari/605.1.15"
-)
 DOWNLOAD_RETRIES = 3
 # Where the pages have sat in every archive so far. Nothing relies on the
 # name: build uses whichever folder of the zip holds the most pages.
@@ -156,12 +153,6 @@ def utc_now() -> str:
 # ==========================================================================
 # sync
 # ==========================================================================
-
-
-def make_session() -> Session:
-    session = Session()
-    session.headers["User-Agent"] = USER_AGENT
-    return session
 
 
 def newest_in_listing(html: str) -> tuple[int, str] | None:
@@ -302,7 +293,7 @@ def download_archive(session: Session, url: str, target: Path, timeout: float) -
 def run_sync(args: argparse.Namespace) -> int:
     root = Path(args.dest).expanduser()
     root.mkdir(parents=True, exist_ok=True)
-    session = make_session()
+    session = Session()
     current = newest_local(root)
 
     print(f"Syncing {LISTING_URL} -> {root}\n")

@@ -67,9 +67,6 @@ MANIFEST_NAME = "requests.tsv"
 # and notes about semantics that changed alongside a rename.
 OVERRIDES = SCRIPT_DIR / "deprecation-overrides.tsv"
 MANIFEST_HEADER = ("path", "date", "etag")
-USER_AGENT = (
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0 Safari/605.1.15"
-)
 # Retries for the archive HEAD probes and download. The --retries flag governs
 # only the per-page live-site pass.
 ARCHIVE_RETRIES = 3
@@ -177,12 +174,6 @@ class SyncAborted(RuntimeError):
 # ==========================================================================
 
 
-def make_session() -> Session:
-    session = Session()
-    session.headers["User-Agent"] = USER_AGENT
-    return session
-
-
 def local_path(root: Path, url: str) -> Path:
     """Where a fetched URL is stored.
 
@@ -286,7 +277,7 @@ class Downloader:
         # keep-alive socket instead of reconnecting (and re-doing the TLS
         # handshake) per file. It also pools per host, so the archive stage can
         # share it.
-        self.session = session or make_session()
+        self.session = session or Session()
         self._last_request = 0.0
         self.counts = {NEW: 0, UNCHANGED: 0, MISSING: 0, FAILED: 0}
         # Set to a Progress while one is drawn, so a missing or failed file is
@@ -569,7 +560,7 @@ def run_sync(args: argparse.Namespace) -> int:
     root = Path(args.dest).expanduser()
     root.mkdir(parents=True, exist_ok=True)
     manifest = Manifest(root / MANIFEST_NAME)
-    session = make_session()
+    session = Session()
     downloader = Downloader(
         root, manifest, args.delay, args.retries, args.timeout, args.abort_after,
         session=session,
