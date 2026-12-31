@@ -47,6 +47,9 @@ DesktopTextField.Text\tproperty\t\t\t\t\t\tx
 RecordSet.Edit\tmethod\t\tdeprecated\t2019r2\tRowSet.EditRow\t\tx
 Shared.Actions.Edit\tenum value\t\t\t\t\t\tx
 ListBox.Alignments\tenumeration\t\tdeprecated\t2021r3\tDesktopListBox\t\tx
+DBKit.ListBox.Alignments\tenumeration\t\t\t\t\t\tx
+Crypto.Modes\tenumeration\t\t\t\t\t\tx
+Crypto.Modes.Old\tenum value\t\tdeprecated\t\t\t\tx
 ListBox.Alignments.Decimal\tenum value\t\tdeprecated\t2021r3\tDesktopListBox\t\tx
 """
 
@@ -78,6 +81,11 @@ class Tests(unittest.TestCase):
         self.assertEqual(self.replacement("rs.Edit"), "RowSet.EditRow")
         self.assertEqual(self.hits("x = MyAlignments.Decimal"), [])
         self.assertEqual(self.replacement("x = ListBox.Alignments.Decimal"), "DesktopListBox")
+
+    def test_enumerations_match_by_full_name(self):
+        self.assertEqual(self.hits("x = DBKit.ListBox.Alignments.Decimal"), [])
+        self.assertEqual(self.hits("x = Crypto.Modes.New"), [])
+        self.assertEqual([h[1] for h in self.hits("f(Crypto.Modes.Old)")], ["Crypto.Modes.Old"])
 
     def test_as_position_flags_the_type(self):
         self.assertEqual(self.replacement("Dim d As Date"), "DateTime")

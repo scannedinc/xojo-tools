@@ -68,7 +68,7 @@ def project_release(start: Path) -> tuple[str, tuple[int, int]] | None:
 
 
 def load_index() -> dict[str, tuple[str, str, str, str]]:
-    """Three lookups: bare type names, global functions, and member names.
+    """Lookups for type names, global functions, members, and enumerations.
 
     Types and members cannot share one table. `Text` is a deprecated *type*,
     but `.Text` is a current property on most controls, so a type name may
@@ -84,12 +84,16 @@ def load_index() -> dict[str, tuple[str, str, str, str]]:
     Member names are keyed by the qualified form, plus the bare member name when
     it is unambiguous. Code says `myList.ListCount`, not `ListBox.ListCount`, so
     the bare form is the only way to catch a member on an instance variable, and
-    it is only safe when no current API uses the same name. Enumerations stay
-    out of that decision: a value named `Edit` says nothing about `.Edit`.
+    it is only safe when no current API uses the same name.
+
+    Enumerations and their values are always written with their full name, so
+    they are matched only that way. They say nothing about the bare name: a
+    value named `Edit` must not silence `RecordSet.Edit`.
     """
     types: dict[str, tuple[str, str, str, str]] = {}
     functions: dict[str, tuple[str, str, str, str]] = {}
     members: dict[str, tuple[str, str, str, str]] = {}
+    scoped: dict[str, tuple[str, str, str, str]] = {}
     deprecated_leaves: dict[str, tuple[str, str, str, str]] = {}
     current_leaves: set[str] = set()
 
@@ -124,7 +128,7 @@ def load_index() -> dict[str, tuple[str, str, str, str]]:
             entry = (symbol, c[ver], c[rep], c[note])
             if c[kind] in ("enumeration", "enum value"):
                 if "deprecated" in c[flag_col]:
-                    members.setdefault(symbol.lower(), entry)
+                    scoped.setdefault(symbol.lower(), entry)
                 continue
             if "deprecated" in c[flag_col]:
                 if "." in symbol:
@@ -146,7 +150,7 @@ def load_index() -> dict[str, tuple[str, str, str, str]]:
     for leaf, entry in deprecated_leaves.items():
         if leaf not in current_leaves:
             members.setdefault(leaf, entry)
-    return {"types": types, "functions": functions, "members": members}
+    return {"types": types, "functions": functions, "members": members, "scoped": scoped}
 
 
 def code_lines(text: str) -> list[tuple[int, str]]:
@@ -184,6 +188,15 @@ def find_uses(text: str, index: dict) -> list[tuple[int, str, tuple]]:
             entry = members.get(f"{receiver}.{name}".lower()) or members.get(name.lower())
             if entry:
                 hits.append((number, f"{receiver}.{name}", entry))
+        # Enumerations: the full name, from the start of a dotted chain, so
+        # DBKit.DateTimePicker.DisplayModes is not DateTimePicker.DisplayModes.
+        for m in re.finditer(r"(?<![\w.])[A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)+", line):
+            parts = re.split(r"\s*\.\s*", m.group(0))
+            for end in range(2, len(parts) + 1):
+                name = ".".join(parts[:end])
+                if entry := index.get("scoped", {}).get(name.lower()):
+                    hits.append((number, name, entry))
+                    break
         # Type position: As X, New X, and the compound As New X.
         for m in re.finditer(r"\b(?:As|New)\s+(?:New\s+)?([A-Za-z_]\w*)", line, re.I):
             entry = types.get(m.group(1).lower())
