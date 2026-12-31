@@ -386,6 +386,7 @@ class MockIDE:
         self.open_is_noop = False    # OpenFile silently does nothing
         self.open_raises_stale = False   # OpenFile raises a copy, count stays
         self.close_fails = False     # CloseProject replies a scriptError
+        self.close_drops = False     # CloseProject drops the connection
         self.reload_items = {"window1"}  # what ReloadProjectItem finds (lowercase)
         self.reload_load_error = False   # ReloadProject sends a bare loadError
         self.reload_fatal = False    # ...followed by a fatal one
@@ -560,6 +561,9 @@ class MockIDE:
             self._send(conn, {"tag": tag, "response": "opened"})
             return
         if "CloseProject(False)" in script:
+            if self.close_drops:
+                conn.shutdown(socket.SHUT_RDWR)
+                return
             if self.close_fails:
                 self._send(conn, {"tag": tag, "response": {"scriptError": [
                     {"type": "compiler", "line": 1, "message": "close failed"}]}})
@@ -1554,6 +1558,8 @@ def test_analyze_session() -> None:
     print("\nanalyze --project (bracketed session)")
     ide = MockIDE()
     old_analyze, old_wait = X.script_analyze_project, X.AGENT_ANSWER_WAIT
+    old_pids, old_ide_pids = X.all_pids, X.commands._ide_pids
+    old_quit_timeout = X.IDE_QUIT_TIMEOUT
     old_open = X.open_client
 
     def fake_open(args, res):
@@ -1637,6 +1643,55 @@ def test_analyze_session() -> None:
               (res.exit_code, res.outcome,
                any(n["code"] == "session_not_closed" for n in res.notes)),
               (X.EX_PROJECT_ERRORS, "project_errors", True))
+        set_global("script_analyze_project", old_analyze)
+
+        # On Windows the IDE can quit when its last project closes, which
+        # breaks off the reply. Only the missing process tells.
+        def close(save=False):
+            res = X.Result(command="close")
+            X.cmd_close(argparse.Namespace(
+                quiet=True, json=False, timeout=5.0, warm_timeout=5.0,
+                connect_timeout=5.0, color="never", save=save,
+                discard=not save), res)
+            return res
+
+        def quit_note(res):
+            return any(n["code"] == "ide_quit" for n in res.notes)
+
+        set_global("IDE_QUIT_TIMEOUT", 0.3)
+        set_global("_ide_pids", lambda: {41, 42})
+        set_global("all_pids", lambda: {42, 99})
+        for how in ("close_fails", "close_drops"):
+            ide.close_fails = ide.close_drops = False
+            setattr(ide, how, True)
+            res = close()
+            check("close: Xojo quitting is a success (%s)" % how,
+                  (res.ok, res.exit_code, res.outcome, res.diagnostics,
+                   res.counts["script_errors"], quit_note(res)),
+                  (True, 0, "success", [], 0, True))
+            ide.window_count, ide.front_path = 0, None
+            res = run(project=proj, discard=True)
+            check("session: Xojo quitting counts as closed (%s)" % how,
+                  (res.exit_code, res.result["session"]["closed"],
+                   quit_note(res)), (0, True, True))
+        ide.window_count, ide.front_path = 1, proj
+        n0 = len(ide.scripts)
+        res = close(save=True)
+        check("close --save: the save is confirmed before Xojo can quit",
+              (res.exit_code, quit_note(res),
+               [("SaveFile" in s, "CloseProject" in s) for s in ide.scripts[n0:]
+                if "SaveFile" in s]),
+              (0, True, [(True, False), (True, True)]))
+        set_global("all_pids", set)
+        check_raises("close: a failed process list does not prove a quit",
+                     close, X.XojoError)
+        set_global("all_pids", lambda: {41, 42, 99})
+        check_raises("close: a lost connection with Xojo still running fails",
+                     close, X.XojoError)
+        ide.close_fails, ide.close_drops = True, False
+        res = close()
+        check("close: an error with Xojo still running stays an error",
+              (res.exit_code, quit_note(res)), (X.EX_SCRIPT_ERROR, False))
         ide.close_fails = False
 
         # In Agentic Mode, 2026r4 leaves the errors file beside the project.
@@ -1692,6 +1747,9 @@ def test_analyze_session() -> None:
         set_global("open_client", old_open)
         set_global("script_analyze_project", old_analyze)
         set_global("AGENT_ANSWER_WAIT", old_wait)
+        set_global("_ide_pids", old_ide_pids)
+        set_global("all_pids", old_pids)
+        set_global("IDE_QUIT_TIMEOUT", old_quit_timeout)
         ide.close()
         shutil.rmtree(tmp, ignore_errors=True)
 

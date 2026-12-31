@@ -85,6 +85,7 @@ The IDE's own shapes are awkward, so `xojoctl` normalizes them.
   - A Reload Project on a project saved by an older IDE comes back as `outcome: "open_errors"` with exit 0 and an `IDE Version Conflict` warning in `diagnostics`. This is the same result `open` gives for that project.
 
 - **`run` over the agent server adds `result.stopped_by` and `result.stack`** when the app stopped in the debugger, with `outcome: "stopped_in_debugger"`. A stop at a breakpoint exits 0, and one at an exception exits 1. A failed compile gives `project_errors` with the diagnostics.
+- **The `ide_quit` note** on `close` or `analyze --project PATH --discard` means the project closed and Xojo then quit, on Windows. Start Xojo again before the next command.
 - **`settings` adds `result.settings`**, which maps each setting's name to its value: `{"keep-running": true}`. The value is null when Xojo has never saved the setting. A change also adds `previous` and `changed`.
 - **`agent` puts the server's answer in `result.message` and `result.result`**, or the list in `result.commands`.
 

@@ -353,6 +353,11 @@ class Note:
         "item in XML format, an edited .xojo_project manifest, the Build "
         "Automation file, or an item it did not find -- so the whole project "
         "was reloaded with ReloadProject instead. 'targets' says why.", None)
+    IDE_QUIT = (
+        "ide_quit", "info",
+        "Xojo quit, because its last project closed.",
+        "Start Xojo again before the next command. To prevent this, run "
+        "'settings keep-running true' while Xojo is closed.")
     RELOAD_KEEPER = (
         "reload_keeper_project", "info",
         "The IDE quits when its last project closes, so a placeholder "

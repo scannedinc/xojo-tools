@@ -53,6 +53,11 @@ def xojo_pids(image: str = "Xojo.exe") -> "set":
     return pids
 
 
+def all_pids() -> "set":
+    """Every running process. Empty only when tasklist itself failed."""
+    return _parse_tasklist(_run(["tasklist", "/FO", "CSV", "/NH"]), "")
+
+
 _LOOPBACK = re.compile(r"^(?:127\.\d+\.\d+\.\d+|\[::1\]):(\d+)$")
 _WILDCARD = re.compile(r"^(?:0\.0\.0\.0|\[::\]|\*):(?:0|\*)$")
 
@@ -197,6 +202,7 @@ __all__ = [
     "_WILDCARD",
     "_parse_tasklist",
     "_run",
+    "all_pids",
     "discover_port",
     "listening_ports",
     "probe_port",

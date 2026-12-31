@@ -358,7 +358,7 @@ def cmd_analyze(args: argparse.Namespace, res: Result) -> None:
             # The close is inside the session's bracket, at the end of the
             # body on purpose: a ReplyTimeout on the analyze skips it, since
             # a busy IDE answers the next few scripts with empty responses.
-            session["closed"] = _session_close(client)
+            session["closed"] = _session_close(client, res)
     res.timing = {"started_at": _iso_utc(wall),
                   "elapsed_ms": int((time.monotonic() - started) * 1000),
                   "reply_ms": int(ex.elapsed * 1000)}
@@ -734,14 +734,20 @@ def _session_open(client: Client, res: Result, path: str,
         % (path, front or "unknown", INVOCATION))
 
 
-def _session_close(client: Client) -> bool:
+def _session_close(client: Client, res: Result) -> bool:
     """Best-effort discarding close; cleanup must never mask the verdict."""
+    before = _ide_pids()
     try:
         ex = client.exchange(script_close_project(save=False))
         worst = worst_of(_judged_parts(client, ex))
-        return worst is None or worst.verdict in (Verdict.OK, Verdict.WARNINGS)
+        if worst is None or worst.verdict in (Verdict.OK, Verdict.WARNINGS):
+            return True
     except (XojoError, OSError):
-        return False
+        pass
+    if _ide_quit(before):
+        res.notes.append(note(Note.IDE_QUIT))
+        return True
+    return False
 
 
 def _simple(args: argparse.Namespace, res: Result, script: str, ok_summary: str,
@@ -1009,7 +1015,55 @@ def cmd_save(args: argparse.Namespace, res: Result) -> None:
     _simple(args, res, script_save_project(), "saved the front project", "save")
 
 
+IDE_QUIT_TIMEOUT = 10.0
+
+
+def _ide_pids() -> "set":
+    return xojo_pids() if IS_WINDOWS else set()
+
+
+def _ide_quit(before: "set") -> bool:
+    """Did a Xojo process from `before` exit?
+
+    Closing the last project can make the IDE quit, which breaks off its reply
+    to the close. Only the process shows that the close worked.
+    """
+    deadline = time.monotonic() + IDE_QUIT_TIMEOUT
+    while before:
+        running = all_pids()
+        if running and before - running:
+            return True
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(0.25)
+    return False
+
+
 def cmd_close(args: argparse.Namespace, res: Result) -> None:
+    before = _ide_pids()
+    if args.save and before:
+        # If Xojo quits, the reply that confirms the save is lost with it.
+        cmd_save(args, res)
+        if not res.ok:
+            return
+    res.ide = {"version": None}
+    try:
+        _close_front(args, res)
+    except (XojoError, OSError):
+        # No version means the connection failed before the close was sent.
+        if not res.ide.get("version") or not _ide_quit(before):
+            raise
+    else:
+        if res.ok or not _ide_quit(before):
+            return
+    res.ok, res.outcome, res.exit_code = True, "success", EX_OK
+    res.diagnostics = []
+    res.recount()
+    res.notes.append(note(Note.IDE_QUIT))
+    res.summary = "closed the front project, and Xojo quit"
+
+
+def _close_front(args: argparse.Namespace, res: Result) -> None:
     _simple(args, res, script_close_project(save=args.save),
             "closed the front project (%s)" % ("saving" if args.save else "discarding"),
             "close")
@@ -1452,6 +1506,7 @@ def render_targets(res: Result, st: Style, out: Any) -> None:
 
 
 __all__ = [
+    "IDE_QUIT_TIMEOUT",
     "_VERDICT_SEVERITY",
     "_front_project_path",
     "_judged_parts",
