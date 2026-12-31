@@ -56,7 +56,7 @@ Index names have the form `Type.Member`. They are for lookup, not code to copy. 
 - constants and enumeration values, for example `SQLitePreparedStatement.SQLITE_TEXT`
 - everything in a module (`kind` is `Module` in `classes.tsv`), for example `System.FontAt(0)` and `SpecialFolder.Documents`
 
-`flags` can also hold `read-only`, `deprecated`, and `removed`.
+`flags` can also hold `read-only`, `deprecated`, and `removed`. A `removed` name does not compile any more, and `deprecated_in` is then the release that removed it or first deprecated it. Do not use a name whose `note` says "Not available in code."
 
 A name with several signatures has several rows. Read them all before you decide that a call is wrong. A kind that starts with `ide script` is a command for scripts that drive the IDE. An app cannot use it.
 

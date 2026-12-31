@@ -598,6 +598,12 @@ def parse_constants(page: Page) -> None:
     if page.docname.startswith(MEMBER_PAGES):
         # The page of one deprecated member lists the constants it takes.
         owner_of_page = page.symbol.split("(")[0].rpartition(".")[0]
+        if not owner_of_page:
+            # The title of a constructor's page has no class. Its file name has.
+            stem = page.docname[len(MEMBER_PAGES) :].partition(".")[0]
+            text = "\n".join(line for section in page.sections for line in section.lines)
+            found = re.search(rf"\b{re.escape(stem)}\b", text, re.I)
+            owner_of_page = found.group(0) if found else stem
     elif page.kind not in ("Class", "Module", "DataType", "Interface", "Enumeration"):
         return
     described = {m.anchor for m in page.members}

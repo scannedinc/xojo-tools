@@ -3880,7 +3880,7 @@
   "kind": "Constant",
   "cat": "Source — member",
   "status": "Deprecated",
-  "since": "",
+  "since": "2019r2",
   "origin": "member",
   "note": "THE ODD ONE OUT of the PathType family, and the default, so it is the one most code passes. PathModes has Native, Shell and URL only -- there is no Absolute member, because AbsolutePath (the HFS path it selected) is itself Removed. Do not map this to PathModes.Native reflexively: on macOS the two are different paths. Decide per call site what the path actually was.",
   "covered": false
@@ -3902,7 +3902,7 @@
   "kind": "Constant",
   "cat": "Source — member",
   "status": "Deprecated",
-  "since": "",
+  "since": "2019r2",
   "origin": "member",
   "note": "See FolderItem.PathTypeNative.",
   "covered": false
@@ -3913,7 +3913,7 @@
   "kind": "Constant",
   "cat": "Source — member",
   "status": "Deprecated",
-  "since": "",
+  "since": "2019r2",
   "origin": "member",
   "note": "See FolderItem.PathTypeNative.",
   "covered": false
@@ -13121,7 +13121,7 @@
   "kind": "—",
   "cat": "Source — member",
   "covered": true,
-  "since": "",
+  "since": "2019r2",
   "status": "Deprecated",
   "note": "Listed as deprecated in Xojo's per-release tables, which are name-only: no detail page records a replacement, so one is not shown here. The rename is usually on the API 2.0 class page for Toolbar (e.g. Slider.Maximum -> DesktopSlider.MaximumValue). Confirm there before converting.",
   "origin": "member",

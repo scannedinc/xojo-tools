@@ -74,6 +74,8 @@ OVERRIDES = SCRIPT_DIR / "deprecation-overrides.tsv"
 # and the framework of Xojo 2026r4.
 CORRECTIONS = SCRIPT_DIR / "documentation-corrections.tsv"
 SIGNATURES = SCRIPT_DIR / "signature-corrections.tsv"
+# Members that a page has only in a sentence, or only in its summary table.
+ADDITIONS = SCRIPT_DIR / "member-additions.tsv"
 MANIFEST_HEADER = ("path", "date", "etag")
 # Retries for the archive HEAD probes and download. The --retries flag governs
 # only the per-page live-site pass.
@@ -727,20 +729,28 @@ def correct_names(rows: list[tuple[str, ...]], flags_at: int, note_at: int) -> l
     return list(dict.fromkeys(result))
 
 
-ITEM = re.compile(r"[A-Za-z_]\w*(?:\.\w+)*")
+# "Task.UpdateUI event", "Clipboard.MacData (use RawData) (2005r1)"
+ITEM = re.compile(r"([A-Za-z_]\w*(?:\.\w+)+)(?: (?:event|method|property))?(?:,? ?[-(=].*|, use .*)?|([A-Za-z_]\w*)(?: ?\(.*)?")
+CONTROL_EVENT = re.compile(r"(Desktop\w+) (\w+) event")
+# Xojo's list says that these were removed, but Xojo 2026r4 compiles them.
+NOT_REMOVED = {"toolbaritem"}
 
 
 def listed_deprecations(page: Page | None) -> Iterator[tuple[str, str, str]]:
     """(name, status, release) from Xojo's release-by-release list."""
     for section in page.sections if page else ():
         release = re.fullmatch(r"(\d{4}) release (\d+(?:\.\d+)?)", section.key)
-        if not release:
+        if not release and section.key != "earlier releases":
             continue
+        version = f"{release.group(1)}r{release.group(2)}" if release else ""
         for _, _, _, rows in tables(section.lines):
             for row in rows:
-                name = re.sub(r"\(.*", "", ROLE_TEXT.sub(r"\1", row[0])).strip() if len(row) > 1 else ""
-                if ITEM.fullmatch(name) and row[1].strip() in ("Deprecated", "Removed"):
-                    yield name, row[1].strip().lower(), f"{release.group(1)}r{release.group(2)}"
+                if len(row) < 2 or row[1].strip() not in ("Deprecated", "Removed"):
+                    continue
+                text = ROLE_TEXT.sub(r"\1", row[0]).replace("`", "").strip()
+                text = CONTROL_EVENT.sub(r"\1.\2 event", text)
+                if item := ITEM.fullmatch(text):
+                    yield item.group(1) or item.group(2), row[1].strip().lower(), version
 
 
 def is_excluded(docname: str, prefixes: tuple[str, ...]) -> bool:
@@ -901,7 +911,7 @@ def build_inputs(source: Path) -> str:
     sources. A build whose digest matches the last one has nothing to do.
     """
     digest = hashlib.sha256()
-    for path in [source / "objects.inv", OVERRIDES, CORRECTIONS, SIGNATURES, *sorted(SCRIPT_DIR.glob("*.py"))]:
+    for path in [source / "objects.inv", OVERRIDES, CORRECTIONS, SIGNATURES, ADDITIONS, *sorted(SCRIPT_DIR.glob("*.py"))]:
         if path.name.startswith("test_"):
             continue
         digest.update(path.name.encode("utf-8"))
@@ -1251,7 +1261,10 @@ def run_build(args: argparse.Namespace) -> int:
     # Some old names have no page. The list gives only their release.
     known = {re.sub(r"\s*\(.*| Method$", "", row[0]).lower() for row in member_rows + class_rows}
     known |= {"xojo", "append"}  # a prefix, and a method that code defines itself
+    removed = set()
     for name, status, release in listed_deprecations(pages.get("resources/deprecations")):
+        if status == "removed" and name.lower() not in NOT_REMOVED:
+            removed.add(name.lower())
         if name.lower() in known:
             continue
         known.add(name.lower())
@@ -1259,9 +1272,26 @@ def run_build(args: argparse.Namespace) -> int:
             member_rows.append((name, "", "", status, release, "", "", "resources/deprecations.md"))
         else:
             class_rows.append((name, "", status, release, "", "", "0", "resources/deprecations.md", ""))
+    for rows in (member_rows, class_rows):
+        flags_at = 3 if rows is member_rows else 2
+        for i, row in enumerate(rows):
+            name = re.sub(r"\s*\(.*", "", row[0]).lower()
+            if row[flags_at].startswith("deprecated") and name in removed:
+                rows[i] = (*row[:flags_at], row[flags_at] + ",removed", *row[flags_at + 1 :])
+    member_rows += [
+        (name, kind, signature, "", "", "", "", path)
+        for name, kind, signature, path in load_corrections(ADDITIONS)
+    ]
+    # Two pages of deprecated members can list the same constant.
+    constants = {}
+    for row in member_rows:
+        if row[1] == "constant":
+            constants.setdefault(row[0].lower(), row)
+    member_rows = [row for row in member_rows if row[1] != "constant" or constants[row[0].lower()] is row]
+
     signatures = {(name, old): new for name, old, new in load_corrections(SIGNATURES)}
     for i, (name, kind, signature, *rest, note, path) in enumerate(member_rows):
-        if new := signatures.get((name, signature)):
+        if new := signatures.get((name, " ".join(signature.split()))):
             remark = f"The documentation gives the signature as: {signature or 'none'}"
             member_rows[i] = (name, kind, new, *rest, " ".join(filter(None, [note, remark])), path)
     member_rows = correct_names(member_rows, flags_at=3, note_at=6)

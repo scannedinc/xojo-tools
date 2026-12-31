@@ -1,0 +1,7 @@
+name	kind	signature	path
+DesktopListBox.CellCheckBoxValueAt	method	(row As Integer, column As Integer, Assigns value As Boolean)	api/user_interface/desktop/desktoplistbox.members.md#desktoplistbox.cellcheckboxvalueat
+MobileButton.RemoveConstraint	method	(name As String)	api/user_interface/mobile/mobilebutton.members.md#mobilebutton.removeconstraint
+ODBCDatabase.Privileges	method	(table As String) As RowSet	api/databases/odbcdatabase.members.md#odbcdatabase.privileges
+Variant.TypeDate	constant		api/data_types/variant.md#constants
+Variant.TypeInteger	constant		api/data_types/variant.md#constants
+Variant.TypeLong	constant		api/data_types/variant.md#constants

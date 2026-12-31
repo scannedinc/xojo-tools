@@ -129,10 +129,11 @@ class RunBuildFixture(unittest.TestCase):
         self.source = self.dir / "mirror"
         self.dest = self.dir / "references"
         (self.source / "_sources").mkdir(parents=True)
-        # The repo's real override file must not leak rows into the fixture.
-        patcher = mock.patch.object(docs, "OVERRIDES", self.dir / "no-overrides.tsv")
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        # The repo's own data files must not leak rows into the fixture.
+        for name in ("OVERRIDES", "CORRECTIONS", "SIGNATURES", "ADDITIONS"):
+            patcher = mock.patch.object(docs, name, self.dir / f"no-{name}.tsv")
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def write_inventory(self, docnames):
         header = (

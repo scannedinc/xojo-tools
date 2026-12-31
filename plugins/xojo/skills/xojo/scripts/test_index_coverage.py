@@ -14,6 +14,7 @@ Run:  python3 test_index_coverage.py
 import argparse
 import contextlib
 import csv
+import fnmatch
 import io
 import pathlib
 import re
@@ -143,6 +144,21 @@ class IndexCoverageTests(unittest.TestCase):
             if anchor not in anchors[file]:
                 broken.append((row["name"], row["path"]))
         self.assertEqual(broken, [])
+
+    def test_every_correction_still_applies(self):
+        """One that does not is out of date: Xojo has fixed the page."""
+        notes = {row["note"] for row in self.members + self.pages}
+        unused = [
+            documented
+            for documented, actual, _ in self.corrections
+            if not any(
+                (f"The documentation calls this {documented}" in note) if actual else False for note in notes
+            )
+            and (actual or not any(fnmatch.fnmatchcase(r["name"], documented) for r in self.members))
+        ]
+        signed = {r["name"] for r in self.members if "The documentation gives the signature as" in r["note"]}
+        unused += [name for name, _, _ in docs.load_corrections(docs.SIGNATURES) if name not in signed]
+        self.assertEqual(unused, [])
 
     def test_names_marked_for_search_are_indexed(self):
         missing = []

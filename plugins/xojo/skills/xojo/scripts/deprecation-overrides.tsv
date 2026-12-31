@@ -16,3 +16,4 @@ FolderItem.OpenAsBinaryFile	2009r3	BinaryStream.Open	ERROR MODEL CHANGED, and re
 FolderItem.OpenAsTextFile		TextInputStream.Open	ERROR MODEL CHANGED, and removed from the framework in 2012r1, so the call is a compile error. OpenAsTextFile returned Nil on failure; TextInputStream.Open(f) raises an IOException instead. Drop the Nil guard, which is now dead code, and wrap the call in Try/Catch. The call moves off the FolderItem, which becomes the argument.
 WindowCount		App.WindowCount	
 WebTextControl.ValueChanged		WebTextControl.TextChanged	
+ReplaceAll	2022r1	String.ReplaceAll	

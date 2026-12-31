@@ -59,7 +59,9 @@ When the archive host is unreachable and no usable mirror exists yet, `sync` boo
 
 A member with several signatures has one row per signature. Names that only Xojo's own list of deprecations still has are indexed from that list.
 
-`scripts/documentation-corrections.tsv` and `scripts/signature-corrections.tsv` hold names and signatures that the documentation gets wrong. Each was checked against Xojo 2026r4, by compiling it or by reading the framework's own declaration. The index uses the right form, and `note` says what the documentation has. When Xojo fixes a page, its entry stops matching and can be removed.
+`scripts/member-additions.tsv` holds the few members that a page has only in a sentence or a summary table.
+
+`scripts/documentation-corrections.tsv` and `scripts/signature-corrections.tsv` hold names and signatures that the documentation gets wrong. Each was checked against Xojo 2026r4, by compiling it or by reading the framework's own declaration. The index uses the right form, and `note` says what the documentation has. When Xojo fixes a page, its entry stops matching, `test_index_coverage.py` fails, and the entry can be removed.
 
 Every page becomes two Markdown files: a small one with the description, summary tables, and enumerations, and a large `*.members.md` one with the full description of every member. The tree mirrors the site's own layout, so a local path maps to a public URL.
 
