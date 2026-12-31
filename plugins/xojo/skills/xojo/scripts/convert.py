@@ -178,6 +178,14 @@ class Section:
     title: str
     level: int
     lines: list[str] = field(default_factory=list)
+    anchor: str = ""
+
+
+@dataclass
+class EnumValue:
+    name: str
+    number: str = ""
+    deprecated: bool = False
 
 
 @dataclass
@@ -192,6 +200,7 @@ class Member:
     deprecated: bool = False
     deprecated_in: str = ""
     replacement: str = ""
+    values: list[EnumValue] = field(default_factory=list)
 
 
 @dataclass
@@ -202,6 +211,8 @@ class Page:
     preamble: list[str] = field(default_factory=list)
     sections: list[Section] = field(default_factory=list)
     members: list[Member] = field(default_factory=list)
+    # Enumerations described on the page itself, not in its members file.
+    enumerations: list[Member] = field(default_factory=list)
     deprecated: bool = False
     deprecated_in: str = ""
     replacement: str = ""
@@ -311,6 +322,7 @@ def parse_page(docname: str, text: str) -> Page:
         kind = DESCRIPTION_SECTIONS.get(section.title.strip().lower())
         if kind:
             page.members.extend(parse_members(section.lines, kind))
+    parse_enumerations(page)
 
     return page
 
@@ -360,10 +372,112 @@ def parse_members(lines: list[str], kind: str) -> list[Member]:
                 deprecated=bool(DEPRECATION.search(joined)),
                 deprecated_in=deprecated_in,
                 replacement=replacement,
+                values=enum_values(body) if kind == "enumeration" else [],
             )
         )
 
     return members
+
+
+# The heading is plain on some pages and a :doc: link on the others.
+ENUMERATIONS = re.compile(r"(?::doc:`)?enumerations(?:\s*<|$)", re.I)
+# "Solid = 0", "None (Default)", "All Characters"
+ENUM_VALUE = re.compile(r"([A-Za-z_][\w ]*?)\s*(?:=\s*(-?\d+))?\s*(?:\(.*\))?$")
+
+
+def parse_enumerations(page: Page) -> None:
+    """Read the enumerations a page lists under its "Enumerations" heading.
+
+    Each one is a subsection. Its anchor and qualified name come before its
+    heading, so they are at the end of the section above it.
+    """
+    top = 0
+    above: list[str] = []
+    for section in page.sections[1:]:
+        if ENUMERATIONS.match(section.title.strip()):
+            top = section.level
+            # One enumeration has no heading: its name is the text above the table.
+            table = next((i for i, line in enumerate(section.lines) if is_table(line)), None)
+            if table is not None:
+                above = section.lines[:table]
+                add_enumeration(page, section, last_text(above), above)
+        elif top and section.level > top:
+            add_enumeration(page, section, section.title.strip(), above)
+            # One page has no "Property descriptions" heading, so its
+            # properties follow the last enumeration.
+            page.members.extend(parse_members(section.lines, "property"))
+        else:
+            top = 0
+        above = section.lines
+
+
+def add_enumeration(page: Page, section: Section, name: str, above: list[str]) -> None:
+    if not any(is_table(line) for line in section.lines):
+        return
+    qualified = last_text(above)
+    if not qualified.endswith("." + name):
+        qualified = f"{page.title}.{name}"
+    # A few anchors are malformed; the qualified name has the same form.
+    anchors = [m.group(1).strip() for m in map(ANCHOR.match, above) if m]
+    section.anchor = anchors[-1] if anchors else qualified.lower()
+    page.enumerations.append(
+        Member(
+            anchor=section.anchor,
+            qualified=qualified,
+            name=name,
+            signature="",
+            kind="enumeration",
+            body=[],
+            values=enum_values(section.lines),
+        )
+    )
+
+
+def is_table(line: str) -> bool:
+    match = DIRECTIVE.match(line)
+    return bool(match) and match.group(2).lower() == "csv-table"
+
+
+def last_text(lines: list[str]) -> str:
+    for line in reversed(lines):
+        if line.strip() and not COMMENT.match(line) and not PUNCT_LINE.match(line):
+            return line.strip()
+    return ""
+
+
+def enum_values(lines: list[str]) -> list[EnumValue]:
+    """The values in an enumeration's tables, in order."""
+    values: list[EnumValue] = []
+    prose: list[str] = []
+    i = 0
+    while i < len(lines):
+        if not is_table(lines[i]):
+            prose.append(lines[i].replace("*", ""))
+            i += 1
+            continue
+        indent = len(lines[i]) - len(lines[i].lstrip())
+        start = i + 1
+        body, i = collect_indented(lines, start, indent)
+        if not any(l.strip() for l in body):
+            # One table's content is not indented below its directive.
+            body, i = collect_indented(lines, start, indent - 1)
+        header, rows = parse_csv_table(body)
+        columns = [h.lower() for h in header]
+        name_at = next((n for n, c in enumerate(columns) if c.startswith("enum")), 0)
+        number_at = next(
+            (n for n, c in enumerate(columns) if n != name_at and c in ("value", "integer value")), None
+        )
+        deprecated = bool(DEPRECATION.search("\n".join(prose)))
+        prose = []
+        for row in rows:
+            match = ENUM_VALUE.match(row[name_at].strip()) if name_at < len(row) else None
+            if not match:
+                continue
+            number = match.group(2) or ""
+            if number_at is not None and number_at < len(row):
+                number = row[number_at].strip()
+            values.append(EnumValue(match.group(1).replace(" ", ""), number, deprecated))
+    return values
 
 
 # --------------------------------------------------------------------------
@@ -493,11 +607,13 @@ class Resolver:
         # A few upstream links get the capitalization wrong, e.g. /api/language/New
         # for a page whose docname is "new". Fall back to a case-insensitive match.
         self.folded = {d.lower(): d for d in pages}
-        # label -> docname for every member we actually emitted
+        # label -> the generated file that holds its anchor
         self.members: dict[str, str] = {}
         for docname, page in pages.items():
+            for enumeration in page.enumerations:
+                self.members[enumeration.anchor] = docname + ".md"
             for member in page.members:
-                self.members[member.anchor] = docname
+                self.members[member.anchor] = docname + ".members.md"
         self.unresolved: Counter = Counter()
 
     def _page(self, target: str) -> str | None:
@@ -521,11 +637,11 @@ class Resolver:
 
     def ref_link(self, current: str, label: str) -> str | None:
         label = unquote(label.strip().lstrip("/"))
-        docname = self.members.get(label)
-        if docname:
+        path = self.members.get(label)
+        if path:
             # The fragment needs the same escaping as the path: a few labels
             # contain parentheses, which would end the link destination early.
-            return md_path(relative(current, docname + ".members.md")) + "#" + md_path(label)
+            return md_path(relative(current, path)) + "#" + md_path(label)
         entry = self.labels.get(label)
         if entry and (docname := self._page(entry[0])):
             # A section label carries no anchor in the generated Markdown, so a

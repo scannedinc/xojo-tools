@@ -84,7 +84,8 @@ def load_index() -> dict[str, tuple[str, str, str, str]]:
     Member names are keyed by the qualified form, plus the bare member name when
     it is unambiguous. Code says `myList.ListCount`, not `ListBox.ListCount`, so
     the bare form is the only way to catch a member on an instance variable, and
-    it is only safe when no current API uses the same name.
+    it is only safe when no current API uses the same name. Enumerations stay
+    out of that decision: a value named `Edit` says nothing about `.Edit`.
     """
     types: dict[str, tuple[str, str, str, str]] = {}
     functions: dict[str, tuple[str, str, str, str]] = {}
@@ -108,6 +109,7 @@ def load_index() -> dict[str, tuple[str, str, str, str]]:
             ver = header.index("deprecated_in")
             rep = header.index("replacement")
             note = header.index("note")
+            kind = header.index("kind")
         except ValueError:
             sys.exit(f"{path} header {header!r} is missing an expected column; "
                      f"re-run docs.py build")
@@ -120,6 +122,10 @@ def load_index() -> dict[str, tuple[str, str, str, str]]:
                 continue
             leaf = symbol.split(".")[-1].lower()
             entry = (symbol, c[ver], c[rep], c[note])
+            if c[kind] in ("enumeration", "enum value"):
+                if "deprecated" in c[flag_col]:
+                    members.setdefault(symbol.lower(), entry)
+                continue
             if "deprecated" in c[flag_col]:
                 if "." in symbol:
                     members.setdefault(symbol.lower(), entry)

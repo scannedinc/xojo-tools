@@ -44,6 +44,10 @@ name\tkind\tsignature\tflags\tdeprecated_in\treplacement\tnote\tpath
 ListBox.ListCount\tproperty\t\tdeprecated\t2019r2\tDesktopListBox.RowCount\t\tx
 ListBox.Text\tproperty\t\tdeprecated\t2021r3\tDesktopListBox\t\tx
 DesktopTextField.Text\tproperty\t\t\t\t\t\tx
+RecordSet.Edit\tmethod\t\tdeprecated\t2019r2\tRowSet.EditRow\t\tx
+Shared.Actions.Edit\tenum value\t\t\t\t\t\tx
+ListBox.Alignments\tenumeration\t\tdeprecated\t2021r3\tDesktopListBox\t\tx
+ListBox.Alignments.Decimal\tenum value\t\tdeprecated\t2021r3\tDesktopListBox\t\tx
 """
 
 
@@ -69,6 +73,11 @@ class Tests(unittest.TestCase):
         found = self.hits(line)
         self.assertEqual(len(found), 1, found)
         return found[0][2][2]
+
+    def test_enum_rows_do_not_decide_bare_names(self):
+        self.assertEqual(self.replacement("rs.Edit"), "RowSet.EditRow")
+        self.assertEqual(self.hits("x = MyAlignments.Decimal"), [])
+        self.assertEqual(self.replacement("x = ListBox.Alignments.Decimal"), "DesktopListBox")
 
     def test_as_position_flags_the_type(self):
         self.assertEqual(self.replacement("Dim d As Date"), "DateTime")

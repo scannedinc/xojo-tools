@@ -63,10 +63,13 @@ REPLACEMENT_KNOWN = set()
 
 # Deprecations the indexes carry that the matrix deliberately omits:
 # self-named overload deprecations on mobile-only surfaces (a bare-name row
-# would replace a name with itself), and constructors of the long-removed
-# REALbasic namespace.
+# would replace a name with itself), constructors of the long-removed
+# REALbasic namespace, and enumeration values whose page calls them deprecated
+# without naming a release or a replacement.
 CANDIDATES_KNOWN = {
     "Barcode.Image", "Picture.SystemImage",
+    "Crypto.RSASignModes.SHA1", "Crypto.RSASignModes.SHA2_256",
+    "Crypto.RSASignModes.SHA2_512",
     "Realbasic.Point.Constructor", "Realbasic.Rect.Constructor",
     "Realbasic.Size.Constructor",
 }

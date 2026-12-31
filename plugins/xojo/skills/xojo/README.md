@@ -55,9 +55,9 @@ When the archive host is unreachable and no usable mirror exists yet, `sync` boo
 
 ## The indexes
 
-`classes.tsv` has one row per documentation page: name, kind, flags, deprecation release, replacement, note, member count, path, and a one-line summary. `members.tsv` has one row per property, method, event, and constant: name, kind, signature, flags, deprecation release, replacement, note, and path. Both are tab-separated so one `grep` finds any symbol without parsing; `SKILL.md` teaches the agent the exact recipes.
+`classes.tsv` has one row per documentation page: name, kind, flags, deprecation release, replacement, note, member count, path, and a one-line summary. `members.tsv` has one row per property, method, event, constant, enumeration, and enumeration value: name, kind, signature, flags, deprecation release, replacement, note, and path. Both are tab-separated so one `grep` finds any symbol without parsing; `SKILL.md` teaches the agent the exact recipes.
 
-Every page becomes two Markdown files: a small one with the description and summary tables, and a large `*.members.md` one with the full description of every member. The tree mirrors the site's own layout, so a local path maps to a public URL.
+Every page becomes two Markdown files: a small one with the description, summary tables, and enumerations, and a large `*.members.md` one with the full description of every member. The tree mirrors the site's own layout, so a local path maps to a public URL.
 
 `requests.tsv` is the sync manifest, not a lookup table. It records each response's `ETag` and `Last-Modified`, keyed by the percent-encoded URL, and lives inside the mirror so it travels and resets with the mirror it describes.
 

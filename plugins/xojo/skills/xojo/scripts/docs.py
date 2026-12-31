@@ -740,6 +740,8 @@ def render_page(page: Page, renderer: Renderer) -> str:
             continue
         level = min(max(section.level, 2), 6)
         heading = renderer.inline(section.title, page.docname)
+        if section.anchor:
+            lines += ["", f'<a id="{section.anchor}"></a>']
         lines += ["", "#" * level + f" {heading}", ""]
         lines += renderer.block(section.lines, page.docname, base_level=level)
 
@@ -1016,7 +1018,7 @@ def run_build(args: argparse.Namespace) -> int:
 
     for docname, page in pages.items():
         flags = summary_flags(page)
-        for member in page.members:
+        for member in page.members + page.enumerations:
             entry = flags.get(member.anchor)
             if entry:
                 member.kind, member.flags = entry[0] or member.kind, entry[1]
@@ -1096,7 +1098,9 @@ def run_build(args: argparse.Namespace) -> int:
                 first_sentence(page, renderer),
             )
         )
-        for member in page.members:
+        files = [(m, f"{docname}.members.md") for m in page.members]
+        files += [(m, f"{docname}.md") for m in page.enumerations]
+        for member, file in files:
             # As with the page rows above: the harvested version/replacement
             # describe the member only when the member itself is deprecated.
             # A current member whose body merely discusses a deprecation must
@@ -1112,9 +1116,25 @@ def run_build(args: argparse.Namespace) -> int:
                         member.deprecated_in if member.deprecated else "",
                         member.replacement if member.deprecated else "",
                     ),
-                    f"{docname}.members.md#{member.anchor}",
+                    path := f"{file}#{member.anchor}",
                 )
             )
+            for value in member.values:
+                deprecated = member.deprecated or value.deprecated
+                member_rows.append(
+                    (
+                        name := f"{qualified}.{value.name}",
+                        "enum value",
+                        f"= {value.number}" if value.number else "",
+                        "deprecated" if deprecated else "",
+                        *apply_override(
+                            name,
+                            member.deprecated_in if member.deprecated else "",
+                            member.replacement if member.deprecated else "",
+                        ),
+                        path,
+                    )
+                )
         bar.update(index, f"{index}/{len(pages)}")
     bar.clear()
 

@@ -18,6 +18,9 @@ What they pin:
 - an incomplete or interrupted build is never current, even when the
   mirror returns to the state of the last complete build, and it keeps
   the record of earlier pages so a later build can prune them
+- enumerations and their values reach members.tsv from every layout the
+  documentation uses, with their numbers and deprecations, and each path
+  lands on an anchor
 - a damaged archive raises ArchiveError, and a sync never touches the
   download folder of another one that is still running
 - the numeric argument validators reject nan, inf, and finite values
@@ -107,17 +110,13 @@ class PruneStaleTests(unittest.TestCase):
         self.assertTrue(on_disk.exists())
 
 
-class RunBuildPruneGateTests(unittest.TestCase):
-    """The mass-deletion gates, end to end through run_build.
+class RunBuildFixture(unittest.TestCase):
+    """A small mirror to run run_build on.
 
-    Each test builds a two-page mirror -- a real objects.inv (four header
-    lines, then zlib-compressed std:doc records, the shape
-    parse_inventory_labels reads) plus the matching _sources/*.rst.txt
-    files -- and pre-seeds dest with a stale page an earlier build
-    recorded and the inventory no longer lists.
+    It has a real objects.inv (four header lines, then zlib-compressed
+    std:doc records, the shape parse_inventory_labels reads) and the
+    matching _sources/*.rst.txt files.
     """
-
-    DOCNAMES = ("api/listbox", "api/window")
 
     def setUp(self):
         self.dir = pathlib.Path(tempfile.mkdtemp())
@@ -144,12 +143,12 @@ class RunBuildPruneGateTests(unittest.TestCase):
             header + zlib.compress(records.encode("utf-8"))
         )
 
-    def write_source(self, docname):
+    def write_source(self, docname, text=None):
         path = self.source / "_sources" / f"{docname}.rst.txt"
         path.parent.mkdir(parents=True, exist_ok=True)
         title = docname.rsplit("/", 1)[-1]
         path.write_text(
-            f"{title}\n{'=' * len(title)}\n\nA page.\n", encoding="utf-8"
+            text or f"{title}\n{'=' * len(title)}\n\nA page.\n", encoding="utf-8"
         )
 
     def build(self, force=False):
@@ -160,6 +159,16 @@ class RunBuildPruneGateTests(unittest.TestCase):
         with contextlib.redirect_stdout(self.out), \
                 contextlib.redirect_stderr(self.out):
             return docs.run_build(args)
+
+
+class RunBuildPruneGateTests(RunBuildFixture):
+    """The mass-deletion gates, end to end through run_build.
+
+    Each test pre-seeds dest with a stale page an earlier build recorded
+    and the inventory no longer lists.
+    """
+
+    DOCNAMES = ("api/listbox", "api/window")
 
     def seed_stale(self, relative="api/old.md"):
         path = self.dest / relative
@@ -314,6 +323,145 @@ class RunBuildPruneGateTests(unittest.TestCase):
 
         self.assertEqual(self.build(), 0)
         self.assertIn("Done.", self.out.getvalue())
+
+
+ENUMERATIONS = """\
+Crypto
+======
+
+:doc:`Enumerations</getting_started/enumerations>`
+--------------------------------------------------
+
+.. _crypto.rsasignmodes:
+
+.. rst-class:: forsearch
+
+Crypto.RSASignModes
+
+RSASignModes
+************
+
+  The sign modes.
+
+  .. csv-table::
+    :header: "Enum", "Signing Scheme"
+
+    "PKCS1v15_SHA256", "PKCS"
+    "None (Default)", "Nothing"
+
+The following RSASignModes are **deprecated** and thus should not be used:
+
+  .. csv-table::
+    :header: "Enum", "Description"
+
+    "SHA2_256", "SHA256"
+
+.. _crypto.warnings:
+
+Crypto.Warnings
+
+Warnings
+********
+
+  .. csv-table::
+    :header: "Integer Value", "Enum", "Description"
+
+    "1", "Old", "%Name is deprecated."
+
+.. _crypto.linestyles
+
+Crypto.LineStyles
+
+LineStyles
+**********
+
+  .. csv-table::
+    :header: "Name"
+
+    Solid = 0
+
+.. _crypto.directions:
+
+Crypto.Directions
+
+Directions
+**********
+
+  .. csv-table::
+  :header: "Enum"
+
+  "East"
+
+.. _crypto.landscape:
+
+Crypto.Landscape
+
+**Landscape** As Boolean
+
+  A property with no heading above it.
+
+Notes
+-----
+
+.. csv-table::
+  :header: "Name"
+
+  "NotAValue"
+"""
+
+HEADLESS = """\
+Report
+======
+
+Enumerations
+------------
+
+.. _report.alignment:
+
+Alignment
+
+.. csv-table::
+   :header: "Enum", "Value"
+
+   "Left", "0"
+"""
+
+
+class EnumerationTests(RunBuildFixture):
+    def rows(self):
+        sources = {"api/crypto": ENUMERATIONS, "api/deprecated/report": HEADLESS}
+        self.write_inventory(sources)
+        for docname, text in sources.items():
+            self.write_source(docname, text)
+        self.assertEqual(self.build(), 0)
+        lines = (self.dest / "members.tsv").read_text(encoding="utf-8").splitlines()
+        return {row[0]: row[1:] for row in (line.split("\t") for line in lines[1:])}
+
+    def test_enumerations_and_values_are_indexed(self):
+        rows = self.rows()
+        found = {name: (row[0], row[1], row[2]) for name, row in rows.items()}
+        self.assertEqual(found, {
+            "Crypto.RSASignModes": ("enumeration", "", ""),
+            "Crypto.RSASignModes.PKCS1v15_SHA256": ("enum value", "", ""),
+            "Crypto.RSASignModes.None": ("enum value", "", ""),
+            "Crypto.RSASignModes.SHA2_256": ("enum value", "", "deprecated"),
+            "Crypto.Warnings": ("enumeration", "", ""),
+            "Crypto.Warnings.Old": ("enum value", "= 1", ""),
+            "Crypto.LineStyles": ("enumeration", "", ""),
+            "Crypto.LineStyles.Solid": ("enum value", "= 0", ""),
+            "Crypto.Directions": ("enumeration", "", ""),
+            "Crypto.Directions.East": ("enum value", "", ""),
+            "Crypto.Landscape": ("property", "As Boolean", ""),
+            "Report.Alignment": ("enumeration", "", "deprecated"),
+            "Report.Alignment.Left": ("enum value", "= 0", "deprecated"),
+        })
+
+    def test_every_path_lands_on_an_anchor(self):
+        for name, row in self.rows().items():
+            with self.subTest(name):
+                file, _, anchor = row[-1].partition("#")
+                page = (self.dest / file).read_text(encoding="utf-8")
+                self.assertEqual(page.count(f'<a id="{anchor}"></a>'), 1)
 
 
 class DeprecationTests(unittest.TestCase):

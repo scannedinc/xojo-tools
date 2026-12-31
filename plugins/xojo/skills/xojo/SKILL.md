@@ -46,7 +46,7 @@ The skill has two tab-separated files. Each file has one row per item. Grep the 
 | File | One row per | Columns |
 | --- | --- | --- |
 | `references/documentation/classes.tsv` | page | `name  kind  flags  deprecated_in  replacement  note  members  path  summary` |
-| `references/documentation/members.tsv` | property, method, event, constant | `name  kind  signature  flags  deprecated_in  replacement  note  path` |
+| `references/documentation/members.tsv` | property, method, event, constant, enumeration, enum value | `name  kind  signature  flags  deprecated_in  replacement  note  path` |
 
 On a class row, `kind` is what the page declares, for example `Class`, `Method`, `Keyword`, `DataType`, `Interface`, `Module`, `Operator`, or `Constant`. `kind` is empty for guides and index pages.
 
@@ -63,6 +63,14 @@ Only the events of a class, or only the methods:
 ```
 awk -F'\t' '$1 ~ /^DesktopTextField\./ && $2=="event"' references/documentation/members.tsv
 ```
+
+What values does an enumeration take? Each value has its own row, for example `Crypto.RSASignModes.PKCS1v15_SHA256`. Never guess a value name:
+
+```
+grep -i '^Crypto\.RSASignModes' references/documentation/members.tsv
+```
+
+On an `enum value` row, `signature` holds the number of the value where the documentation gives one, and `path` leads to the table that describes the values.
 
 Is this API current, and if not, what replaced it? Grep both files. A whole deprecated class is a page, and each individually deprecated member is also a page:
 
@@ -92,12 +100,12 @@ awk -F'\t' '$5=="2021r3"' references/documentation/members.tsv
 
 The `path` column points at the file. Each class has two files:
 
-- `<class>.md` — the description, and summary tables of every property, method, and event. Read this file to learn what a class offers.
+- `<class>.md` — the description, and summary tables of every property, method, and event, and the values of each enumeration. Read this file to learn what a class offers.
 - `<class>.members.md` — the full description of each member, with sample code. Read this file for one specific member. This file is much larger.
 
 Open the small file first. The members file is several times as large.
 
-Member anchors match the `path` fragment, so `api/…/desktoptextfield.members.md#desktoptextfield.active` lands on that member.
+Member anchors match the `path` fragment, so `api/…/desktoptextfield.members.md#desktoptextfield.active` lands on that member. Most enumerations are in the small file, and their `path` points there.
 
 ## Citing the public page
 
