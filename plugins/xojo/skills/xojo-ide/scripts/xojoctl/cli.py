@@ -331,10 +331,9 @@ def build_parser() -> argparse.ArgumentParser:
                         "project takes far longer than a small one"
                         % WORK_CEILING)
     s.add_argument("--project", metavar="PATH",
-                   help="judge PATH as it is on disk, discarding unsaved IDE "
-                        "changes (requires --discard). The agent server "
-                        "reloads the project and leaves it open; IDE "
-                        "Communicator opens it fresh and closes it again")
+                   help="open PATH fresh from disk, analyze it, and close it "
+                        "without saving (requires --discard); always uses "
+                        "IDE Communicator")
     s.add_argument("--discard", action="store_true",
                    help="confirm that --project discards unsaved changes")
     s.set_defaults(func=cmd_analyze)

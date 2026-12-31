@@ -185,6 +185,9 @@ def connected(args: argparse.Namespace, res: Result, started: float):
     the documented `dropped`/`truncated` reporting unreachable on a failing
     command.
     """
+    if getattr(args, "channel", "ide") == "agent":
+        raise XojoError("this command, with these options, works only over "
+                        "IDE Communicator; drop --channel agent")
     client = open_client(args, res)
     try:
         yield client

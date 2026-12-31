@@ -116,7 +116,7 @@ A project in Agentic Mode needs the reload too. The IDE reloads changed files it
 
 ### Use the agent server
 
-Xojo 2026r4 has a second way in, the agent server, for projects in Agentic Mode. `xojoctl` uses it on its own for `status`, `version`, `reload`, `analyze`, `run` and `stop`, and uses IDE Communicator for everything else. Run these commands from the project's folder, or pass `--project PATH`. To choose yourself, pass `--channel agent` or `--channel ide`.
+Xojo 2026r4 has a second way in, the agent server, for projects in Agentic Mode. `xojoctl` uses it on its own for `status`, `version`, `reload`, `analyze`, `run` and `stop`, and uses IDE Communicator for everything else, including `analyze --project`. Run these commands from the project's folder, or pass `--project PATH`. To choose yourself, pass `--channel agent` or `--channel ide`.
 
 Over this channel, `run` also tells you when the app fails to compile or stops in the debugger:
 

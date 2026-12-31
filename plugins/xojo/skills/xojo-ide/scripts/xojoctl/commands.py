@@ -151,7 +151,10 @@ def _check_front_project(args: argparse.Namespace, client: Client,
 def cmd_status(args: argparse.Namespace, res: Result) -> None:
     started = time.monotonic()
     wall = time.time()
-    if agent_channel(args, res, find_project(), needs_project=False):
+    # Only a forced channel is probed without a project: auto must report on
+    # the channel that the next command will use.
+    if agent_channel(args, res, find_project(),
+                     needs_project=getattr(args, "channel", "ide") != "agent"):
         _set_timing(res, started, wall)
         res.summary = "connected to the agent server of Xojo %s at %s" % (
             res.ide.get("version") or "?", res.connection["endpoint"])
@@ -186,11 +189,9 @@ def _agent_reload_all(server: AgentServer) -> None:
     server.call("ReloadProject")
 
 
-def _agent_analyze(args: argparse.Namespace, res: Result, server: AgentServer,
-                   fresh: bool) -> None:
+def _agent_analyze(args: argparse.Namespace, res: Result,
+                   server: AgentServer) -> None:
     """CompileProject answers at once; its outcome arrives as a file."""
-    if fresh:
-        _agent_reload_all(server)
     answer_path = os.path.join(server.folder, AGENT_ERRORS_FILE)
     discard_file(answer_path)
     ceiling = getattr(args, "analyze_timeout", WORK_CEILING)
@@ -232,10 +233,11 @@ def cmd_analyze(args: argparse.Namespace, res: Result) -> None:
     session: Optional[Dict[str, Any]] = None
     started = time.monotonic()
     wall = time.time()
-    if not item:
+    # --project promises to close the project, which the agent server cannot.
+    if not item and not path:
         server = _agent_for(args, res)
         if server:
-            _agent_analyze(args, res, server, fresh=bool(path))
+            _agent_analyze(args, res, server)
             _set_timing(res, started, wall)
             return
     with connected(args, res, wall) as client:
@@ -761,6 +763,8 @@ def cmd_stop(args: argparse.Namespace, res: Result) -> None:
 
 
 def cmd_agent(args: argparse.Namespace, res: Result) -> None:
+    if getattr(args, "channel", "auto") == "ide":
+        raise XojoError("agent talks to the agent server; drop --channel ide")
     args = argparse.Namespace(**dict(vars(args), channel="agent"))
     params: Dict[str, Any] = {}
     for raw in args.agent_params:
@@ -1106,18 +1110,22 @@ def _agent_reload(res: Result, server: AgentServer, items: Sequence[str],
                 server.call("ReloadProjectItem", itemName=t["bare"])
             except AgentCommandError as exc:
                 t["error"] = exc.reason
+                t["whole"] = exc.wants_project_reload and bool(t["file"])
                 missing.append(t)
         # As over IDE Communicator: an item the manifest on disk names is
         # real, and only a whole-project reload can add it to the IDE's copy.
-        full = [t for t in missing if t["file"]]
-        missing = [t for t in missing if not t["file"]]
+        # Any other refusal is an error, not a reason to discard more.
+        if all(t["whole"] for t in missing):
+            full, missing = missing, []
     mechanism = "reload_project_item" if targets and not full else "reload_project"
     if mechanism == "reload_project":
         _agent_reload_all(server)
         if full:
             res.notes.append(note(Note.ITEM_RELOAD_FULL_FALLBACK, targets=[
-                {"item": t["item"], "file": t["file"],
-                 "reason": _fallback_reason(t)} for t in full]))
+                dict({"item": t["item"], "file": t["file"],
+                      "reason": _fallback_reason(t)},
+                     **({"error": t["error"]} if "error" in t else {}))
+                for t in full]))
     res.result = {
         "output": None, "scope": "item" if targets else "project",
         "item": targets[0]["item"] if targets else None,
@@ -1138,8 +1146,6 @@ def cmd_reload(args: argparse.Namespace, res: Result) -> None:
     changed = bool(getattr(args, "changed", False))
     if changed and (items or files):
         raise XojoError("--changed reloads whatever changed; drop --file and --item")
-    if changed and getattr(args, "channel", "ide") == "agent":
-        raise XojoError("the agent server cannot reload changed files; name them with --file")
     for flag, values in (("--item", items), ("--file", files)):
         if any(not v.strip() for v in values):
             # Same trap as analyze --item: an unset shell variable would

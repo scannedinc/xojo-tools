@@ -35,7 +35,7 @@ Run `status` first: it confirms the IDE is reachable before you spend a long com
 | `save` | Save the front project without a prompt |
 | `close` | Close the front project (`--save` or `--discard`) |
 | `reload` | Reload edited items (`--file PATH`, repeatable), every changed file (`--changed`), or the whole project from disk (`--discard` required; per-item needs Xojo 2026r3, older IDEs reload the whole project) |
-| `analyze` | Run Analyze Project and report errors and warnings (`--project PATH --discard` judges the project as it is on disk) |
+| `analyze` | Run Analyze Project and report errors and warnings (`--project PATH --discard` opens it fresh from disk and closes it afterward) |
 | `build` | Build for one or more targets |
 | `run` | Run the project in the IDE debugger |
 | `stop` | Stop the running project |
@@ -46,9 +46,9 @@ Run `status` first: it confirms the IDE is reachable before you spend a long com
 
 ## The two channels
 
-`xojoctl` picks the channel itself. It uses the **agent server** for `status`, `version`, `reload`, `analyze`, `run` and `stop` when both are true: the running IDE is Xojo 2026r4 or later, and the project's `.xojo_project` says `AgenticMode=True`. It uses **IDE Communicator** in every other case, and always for the other commands, such as `build` and `script`.
+`xojoctl` picks the channel itself. It uses the **agent server** for `status`, `version`, `reload`, `analyze`, `run` and `stop` when both are true: the running IDE is Xojo 2026r4 or later, and the project's `.xojo_project` says `AgenticMode=True`. It uses **IDE Communicator** in every other case, and always for `analyze --project`, `analyze --item`, `reload --changed`, and the other commands, such as `build` and `script`.
 
-- **Run commands from the project's folder, or pass `--project PATH`** to `run`, `stop`, `reload` and `agent`. The agent server acts on the project you name, not on the frontmost one. `reload --file` finds the project from the file.
+- **Run commands from the project's folder, or pass `--project PATH`** to `run`, `stop`, `reload` and `agent`. The agent server acts on the project you name, not on the frontmost one. `reload --file` finds the project from the file. When several projects share that file, name one with `--project`.
 - **Prefer `xojoctl` to calling the server with `curl`.** The project's own `XOJO-AGENT-SERVER.md` describes the raw commands. `xojoctl` sends the same ones, waits for the outcome, and falls back on an older IDE.
 - **For anything else the server offers, use `agent`.** `xojoctl agent` lists the commands. `xojoctl agent AddProjectItem 'sourceCode=Class Customer'` adds an item at the top level, and `xojoctl agent GetMessages startIndex=0` reads the Messages pane, with the app's `System.DebugLog` output. `AddProjectItem` and `RemoveProjectItem` save the project, so reload your own disk edits first.
 - **Do not turn Agentic Mode on yourself.** The user does that, with File > Agentic Mode. Outside the mode, `xojoctl` works over IDE Communicator.
@@ -61,7 +61,7 @@ Run `status` first: it confirms the IDE is reachable before you spend a long com
   - **Include the `.xojo_project` as a `--file` if you edited it.** `reload` itself switches to a whole-project reload when any file is an external item in XML format (`.xojo_xml_code`), which 2026r3's per-item reload cannot handle, when the `.xojo_project` itself changed, and on any IDE older than 2026r3. Check the notes to see which happened.
   - **Before 2026r3, close first when the timing is yours.** Every reload there is a close and a reopen, so close the project before a planned batch and reopen after it. A closed project has nothing to go stale and nothing to save over you.
   - **On Windows, keep a second project open around `close`.** The IDE quits when its last project closes. `reload` guards against this itself.
-  - For an analyze checkpoint, `analyze --project PATH --discard` brackets the whole session itself—close a stale open copy, open fresh from disk, analyze, close without saving—flagging a broken bracket with a `session_not_closed` note, and exit 4 when the analyze itself was clean. Over the agent server the same command reloads the project from disk, analyzes it, and leaves it open. See [Editing and reload](references/editing-and-reload.md) for the recipe and the failure modes.
+  - For an analyze checkpoint, `analyze --project PATH --discard` brackets the whole session itself—close a stale open copy, open fresh from disk, analyze, close without saving—flagging a broken bracket with a `session_not_closed` note, and exit 4 when the analyze itself was clean. It always uses IDE Communicator, because the agent server cannot close a project. See [Editing and reload](references/editing-and-reload.md) for the recipe and the failure modes.
 - **Analyze, do not guess.** After a reload, run `analyze`. Errors exit 1; warnings alone exit 0; add `-W` to fail on warnings. `build` never reports warnings; only `analyze` does.
 - **Do not lower the timeouts.** A cold IDE unpacks plugins for minutes before it answers, and a real build takes far longer than a demo. A ceiling that fires too early abandons work the IDE is still doing. See [IDE behavior](references/ide-behavior.md).
 - **`run` runs the project in the debugger. `script` runs an IDE Script.** They are different commands.

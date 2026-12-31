@@ -2138,6 +2138,8 @@ class MockAgentServer:
         self.calls = []
         self.busy = 0                 # answer this many commands with 503
         self.unknown_items = set()
+        self.refusal = ("Could not reload it. Try reloading the entire project "
+                        "instead.")
         self.compile_answer = {"errorCount": 0, "warningCount": 0,
                                "errors": [], "warnings": []}
         self.on_run = lambda: None
@@ -2174,7 +2176,7 @@ class MockAgentServer:
                     return
                 mock.calls.append((name, body))
                 if name == "ReloadProjectItem" and body["itemName"] in mock.unknown_items:
-                    self._send(500, {"ok": False, "error": "Could not reload it."})
+                    self._send(400, {"ok": False, "error": mock.refusal})
                     return
                 if name == "CompileProject":
                     mock.write("XojoCompileErrors.json", mock.compile_answer)
@@ -2275,6 +2277,14 @@ def test_agent_server() -> None:
                mock.names()),
               (0, "item_reload_full_fallback", "not_in_ide",
                ["ReloadProjectItem", "StopApp", "ReloadProject"]))
+        check("and says what the server answered",
+              doc["notes"][0]["targets"][0]["error"], mock.refusal)
+        asks, mock.refusal = mock.refusal, "The file could not be read."
+        code, doc = run("reload", "--discard", "--file", alpha)
+        check("any other refusal is an error and discards nothing more",
+              (code, mock.refusal in doc["error"]["message"], mock.names()),
+              (X.EX_USAGE, True, ["ReloadProjectItem"]))
+        mock.refusal = asks
         code, doc = run("reload", "--discard", "--item", "Nope")
         check("a mistyped --item is an error", (code, mock.names()),
               (X.EX_USAGE, ["ReloadProjectItem"]))
@@ -2327,9 +2337,18 @@ def test_agent_server() -> None:
         check("and counts them all", (doc["counts"]["errors"], doc["counts"]["warnings"]),
               (1, 1))
         mock.names()
-        run("analyze", "--project", project, "--discard")
-        check("analyze --project judges the disk", mock.names(),
-              ["StopApp", "ReloadProject", "CompileProject"])
+        code, _ = run("analyze", "--project", project, "--discard")
+        check("analyze --project closes the project, so it needs IDE Communicator",
+              (code, mock.names()), (X.EX_CONNECT, []))
+        for argv in (("analyze", "--project", project, "--discard"),
+                     ("analyze", "--item", "App"), ("save",), ("projects",),
+                     ("reload", "--discard", "--changed")):
+            code, doc = run(*argv, "--channel", "agent")
+            check("%s refuses --channel agent" % " ".join(argv[:1] + argv[-1:]),
+                  (code, "drop --channel agent" in doc["error"]["message"]),
+                  (X.EX_USAGE, True))
+        code, _ = run("agent", "--channel", "ide")
+        check("agent refuses --channel ide", code, X.EX_USAGE)
 
         code, doc = run("agent", "getmessages", "startIndex=0")
         check("agent sends any listed command", (code, doc["result"]["command"],
@@ -2354,7 +2373,49 @@ def test_agent_server() -> None:
               (code, doc["notes"][0]["targets"][0]["reason"], mock.names()),
               (0, "ambiguous_name", ["StopApp", "ReloadProject"]))
 
+        manifest("True")
+        other = os.path.join(folder, "Other.xojo_project")
+        shutil.copy(project, other)
+        check("a file two projects share names neither", X.find_project([alpha]), None)
+        code, _ = run("reload", "--discard", "--file", alpha)
+        check("so the front project is reloaded over IDE Communicator",
+              (code, mock.names()), (X.EX_CONNECT, []))
+        mock.unknown_items = set()
+        code, _ = run("reload", "--discard", "--file", alpha, "--project", project)
+        check("unless --project names one", (code, mock.names()),
+              (0, ["ReloadProjectItem"]))
+        with open(other, "wb"):
+            pass
+        real = X.load_manifest
+
+        def unreadable(path):
+            if X.same_file(path, other):
+                raise X.XojoError("unreadable")
+            return real(path)
+        set_global("load_manifest", unreadable)
+        try:
+            check("an unreadable manifest beside it does not get in the way",
+                  X.same_file(X.find_project([alpha]), project), True)
+        finally:
+            set_global("load_manifest", real)
+        check("a manifest is its own project",
+              X.same_file(X.find_project([project]), project), True)
+        os.remove(other)
+        beside = os.path.join(folder, "Beside")
+        os.makedirs(beside)
+        with open(os.path.join(beside, "Beside.xojo_project"), "w") as fh:
+            fh.write("Class=Alpha;../Utils/Alpha.xojo_code;&h1;&h0;false\n")
+        check("the working directory's project counts as a sharer",
+              X.find_project([alpha], start=beside), None)
+
         manifest("False")
+        code, _ = run("status")
+        check("status reports on the channel the next command will use",
+              (code, mock.names()), (X.EX_CONNECT, []))
+        code, doc = run("status", "--channel", "agent")
+        check("but a forced channel is probed in any project",
+              (code, "no agent server" in doc["error"]["message"]),
+              (X.EX_CONNECT, True))
         code, _ = run("reload", "--discard", "--file", alpha)
         check("a project outside Agentic Mode goes to IDE Communicator",
               (code, mock.names()), (X.EX_CONNECT, []))

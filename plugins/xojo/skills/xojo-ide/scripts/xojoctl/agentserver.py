@@ -63,6 +63,10 @@ class AgentCommandError(XojoError):
         super().__init__("%s failed: %s" % (command, message))
         self.status = status
         self.reason = message
+        # "Could not reload X. Try reloading the entire project instead."
+        self.wants_project_reload = (
+            command == "ReloadProjectItem" and status == 400
+            and "entire project" in message.lower())
 
 
 # --------------------------------------------------------------------------
@@ -101,17 +105,26 @@ def _ancestors(folder: str) -> List[str]:
 def find_project(files: Sequence[str] = (), start: Optional[str] = None) -> Optional[str]:
     """The .xojo_project the files belong to, else the one around START.
 
-    None when nothing, or more than one manifest in a folder, answers.
+    None when nothing answers, or more than one manifest does. Projects can
+    share a file, so every one above the file or START is asked.
     """
+    around = _ancestors(os.path.abspath(start or os.getcwd()))
     if files:
         full = os.path.abspath(files[0])
-        for folder in _ancestors(os.path.dirname(full)):
+        owners: List[str] = []
+        for folder in _ancestors(os.path.dirname(full)) + around:
             for path in _manifests_in(folder):
-                if same_file(path, full) or item_for_file(
-                        path, full, load_manifest(path)):
+                if any(same_file(path, known) for known in owners):
+                    continue
+                if same_file(path, full):
                     return path
-        return None
-    for folder in _ancestors(os.path.abspath(start or os.getcwd())):
+                try:
+                    if item_for_file(path, full, load_manifest(path)):
+                        owners.append(path)
+                except XojoError:
+                    continue        # an unreadable neighbor claims nothing
+        return owners[0] if len(owners) == 1 else None
+    for folder in around:
         found = _manifests_in(folder)
         if found:
             return found[0] if len(found) == 1 else None
@@ -275,7 +288,8 @@ def agent_channel(args: argparse.Namespace, res: Result,
     forced = channel == "agent"
     if needs_project and not project:
         if forced:
-            raise XojoError("the agent server needs a project; pass --project PATH")
+            raise XojoError("the agent server needs one project, and none or "
+                            "several match here; pass --project PATH")
         return None
     if needs_project and not is_agentic(project):
         if forced:
