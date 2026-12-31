@@ -46,9 +46,17 @@ The skill has two tab-separated files. Each file has one row per item. Grep the 
 | File | One row per | Columns |
 | --- | --- | --- |
 | `references/documentation/classes.tsv` | page | `name  kind  flags  deprecated_in  replacement  note  members  path  summary` |
-| `references/documentation/members.tsv` | property, method, event, constant, enumeration, enum value | `name  kind  signature  flags  deprecated_in  replacement  note  path` |
+| `references/documentation/members.tsv` | property, method, event, constant, enumeration, enum value, delegate | `name  kind  signature  flags  deprecated_in  replacement  note  path` |
 
 On a class row, `kind` is what the page declares, for example `Class`, `Method`, `Keyword`, `DataType`, `Interface`, `Module`, `Operator`, or `Constant`. `kind` is empty for guides and index pages.
+
+Index names have the form `Type.Member`. They are for lookup, not code to copy. Call an instance member on a value of the type: `String.Middle` in the index is `myString.Middle(0, 3)` in code. Only these are called through the type name:
+
+- members with `shared` in `flags`, for example `DateTime.Now`
+- constants and enumeration values, for example `SQLitePreparedStatement.SQLITE_TEXT`
+- everything in a module (`kind` is `Module` in `classes.tsv`), for example `System.FontAt(0)`
+
+`flags` can also hold `read-only` and `deprecated`.
 
 ## Recipes
 
@@ -70,7 +78,7 @@ What values does an enumeration take? Each value has its own row, for example `C
 grep -i '^Crypto\.RSASignModes' references/documentation/members.tsv
 ```
 
-On an `enum value` row, `signature` holds the number of the value where the documentation gives one, and `path` leads to the table that describes the values.
+On an `enum value` or `constant` row, `signature` holds the number where the documentation gives one, and `path` leads to the table that describes it.
 
 Is this API current, and if not, what replaced it? Grep both files. A whole deprecated class is a page, and each individually deprecated member is also a page:
 

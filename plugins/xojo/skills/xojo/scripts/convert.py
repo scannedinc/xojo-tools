@@ -48,6 +48,7 @@ import re
 import urllib.parse
 import zlib
 from collections import Counter
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -132,6 +133,7 @@ SUMMARY_SECTIONS = {
     "events": "event",
     "event handlers": "event",
     "constants": "constant",
+    "delegate methods": "delegate",
     "enumerations": "enumeration",
 }
 DESCRIPTION_SECTIONS = {
@@ -141,6 +143,7 @@ DESCRIPTION_SECTIONS = {
     "shared method descriptions": "method",
     "event descriptions": "event",
     "constant descriptions": "constant",
+    "delegate descriptions": "delegate",
     "enumeration descriptions": "enumeration",
 }
 
@@ -180,6 +183,11 @@ class Section:
     lines: list[str] = field(default_factory=list)
     anchor: str = ""
 
+    @property
+    def key(self) -> str:
+        """The title as text: many headings are :doc: links."""
+        return ROLE_TEXT.sub(r"\1", self.title).strip().lower()
+
 
 @dataclass
 class EnumValue:
@@ -201,6 +209,8 @@ class Member:
     deprecated_in: str = ""
     replacement: str = ""
     values: list[EnumValue] = field(default_factory=list)
+    # Which of the page's two files holds the anchor.
+    suffix: str = ".members.md"
 
 
 @dataclass
@@ -213,6 +223,8 @@ class Page:
     members: list[Member] = field(default_factory=list)
     # Enumerations described on the page itself, not in its members file.
     enumerations: list[Member] = field(default_factory=list)
+    # Constants, and the values on an enumeration's own page.
+    constants: list[Member] = field(default_factory=list)
     deprecated: bool = False
     deprecated_in: str = ""
     replacement: str = ""
@@ -220,6 +232,11 @@ class Page:
     @property
     def has_members(self) -> bool:
         return bool(self.members)
+
+    @property
+    def symbol(self) -> str:
+        """The class or module the page describes."""
+        return re.sub(r" (?:\(deprecated\)|Module)$", "", self.title.strip())
 
 
 def split_sections(lines: list[str]) -> tuple[list[str], list[Section]]:
@@ -319,10 +336,15 @@ def parse_page(docname: str, text: str) -> Page:
     page.deprecated_in, page.replacement = deprecation(text)
 
     for section in sections:
-        kind = DESCRIPTION_SECTIONS.get(section.title.strip().lower())
+        kind = DESCRIPTION_SECTIONS.get(section.key)
         if kind:
             page.members.extend(parse_members(section.lines, kind))
     parse_enumerations(page)
+    parse_constants(page)
+    if docname.startswith("api/"):
+        for member in page.members:
+            if "." not in member.qualified:
+                member.qualified = f"{page.symbol}.{member.name}"
 
     return page
 
@@ -344,18 +366,25 @@ def parse_members(lines: list[str], kind: str) -> list[Member]:
             continue
 
         signature_line = block[signature_at].strip()
-        qualified = ""
-        for line in reversed(block[:signature_at]):
-            stripped = line.strip()
-            if not stripped or COMMENT.match(line) or PUNCT_LINE.match(line):
-                continue
-            qualified = stripped
-            break
-
         name_match = re.match(r"\*\*(.+?)\*\*(.*)$", signature_line, re.DOTALL)
         if not name_match:
             continue
         name = name_match.group(1).strip()
+        # The qualified name is above the signature, with other text sometimes
+        # between them.
+        labels = [
+            line.strip()
+            for line in block[:signature_at]
+            if re.fullmatch(r"\w+(\.\w+)+(\(.*\))?", line.strip())
+        ]
+        leaf = "." + name.lower()
+        qualified = next((l for l in reversed(labels) if l.lower().endswith(leaf)), "")
+        if not qualified and labels:
+            # They differ on a few pages. The anchor agrees with the right one.
+            qualified = labels[-1]
+            if anchor.lower().endswith(leaf):
+                qualified = f"{qualified.rpartition('.')[0]}.{name}"
+        qualified = qualified or name
         signature = name_match.group(2).lstrip("\\").strip()
 
         body = dedent(block[signature_at + 1 :])
@@ -364,7 +393,7 @@ def parse_members(lines: list[str], kind: str) -> list[Member]:
         members.append(
             Member(
                 anchor=anchor,
-                qualified=qualified or name,
+                qualified=qualified,
                 name=name,
                 signature=signature,
                 kind=kind,
@@ -379,10 +408,8 @@ def parse_members(lines: list[str], kind: str) -> list[Member]:
     return members
 
 
-# The heading is plain on some pages and a :doc: link on the others.
-ENUMERATIONS = re.compile(r"(?::doc:`)?enumerations(?:\s*<|$)", re.I)
 # "Solid = 0", "None (Default)", "All Characters"
-ENUM_VALUE = re.compile(r"([A-Za-z_][\w ]*?)\s*(?:=\s*(-?\d+))?\s*(?:\(.*\))?$")
+VALUE_NAME = re.compile(r"([A-Za-z_][\w ]*?)\s*(?:=\s*(-?\d+))?\s*(?:\(.*\))?$")
 
 
 def parse_enumerations(page: Page) -> None:
@@ -394,7 +421,7 @@ def parse_enumerations(page: Page) -> None:
     top = 0
     above: list[str] = []
     for section in page.sections[1:]:
-        if ENUMERATIONS.match(section.title.strip()):
+        if section.key == "enumerations":
             top = section.level
             # One enumeration has no heading: its name is the text above the table.
             table = next((i for i, line in enumerate(section.lines) if is_table(line)), None)
@@ -416,7 +443,7 @@ def add_enumeration(page: Page, section: Section, name: str, above: list[str]) -
         return
     qualified = last_text(above)
     if not qualified.endswith("." + name):
-        qualified = f"{page.title}.{name}"
+        qualified = f"{page.symbol}.{name}"
     # A few anchors are malformed; the qualified name has the same form.
     anchors = [m.group(1).strip() for m in map(ANCHOR.match, above) if m]
     section.anchor = anchors[-1] if anchors else qualified.lower()
@@ -429,6 +456,7 @@ def add_enumeration(page: Page, section: Section, name: str, above: list[str]) -
             kind="enumeration",
             body=[],
             values=enum_values(section.lines),
+            suffix=".md",
         )
     )
 
@@ -445,39 +473,114 @@ def last_text(lines: list[str]) -> str:
     return ""
 
 
-def enum_values(lines: list[str]) -> list[EnumValue]:
-    """The values in an enumeration's tables, in order."""
-    values: list[EnumValue] = []
-    prose: list[str] = []
+def tables(lines: list[str]) -> Iterator[tuple[int, int, list[str], list[list[str]]]]:
+    """(start, end, header, rows) of each csv-table."""
     i = 0
     while i < len(lines):
         if not is_table(lines[i]):
-            prose.append(lines[i].replace("*", ""))
             i += 1
             continue
+        start = i
         indent = len(lines[i]) - len(lines[i].lstrip())
-        start = i + 1
-        body, i = collect_indented(lines, start, indent)
-        if not any(l.strip() for l in body):
+        body, i = collect_indented(lines, start + 1, indent)
+        if not any(line.strip() for line in body):
             # One table's content is not indented below its directive.
-            body, i = collect_indented(lines, start, indent - 1)
+            body, i = collect_indented(lines, start + 1, indent - 1)
         header, rows = parse_csv_table(body)
-        columns = [h.lower() for h in header]
-        name_at = next((n for n, c in enumerate(columns) if c.startswith("enum")), 0)
-        number_at = next(
-            (n for n, c in enumerate(columns) if n != name_at and c in ("value", "integer value")), None
-        )
-        deprecated = bool(DEPRECATION.search("\n".join(prose)))
-        prose = []
-        for row in rows:
-            match = ENUM_VALUE.match(row[name_at].strip()) if name_at < len(row) else None
-            if not match:
-                continue
-            number = match.group(2) or ""
-            if number_at is not None and number_at < len(row):
-                number = row[number_at].strip()
-            values.append(EnumValue(match.group(1).replace(" ", ""), number, deprecated))
+        yield start, i, [h.lower() for h in header], rows
+
+
+def table_values(header: list[str], rows: list[list[str]]) -> list[EnumValue]:
+    """The names a table defines, with their numbers where it gives them."""
+    name_at = next((n for n, h in enumerate(header) if h.startswith("enum") or "constant" in h), 0)
+    number_at = next(
+        (n for n, h in enumerate(header) if n != name_at and h in ("value", "integer value", "error code")),
+        None,
+    )
+    values = []
+    for row in rows:
+        match = VALUE_NAME.match(row[name_at].strip()) if name_at < len(row) else None
+        if not match:
+            continue
+        number = match.group(2) or ""
+        if number_at is not None and number_at < len(row) and re.fullmatch(r"-?\d+", row[number_at].strip()):
+            number = row[number_at].strip()
+        values.append(EnumValue(match.group(1).replace(" ", ""), number))
     return values
+
+
+def enum_values(lines: list[str]) -> list[EnumValue]:
+    """The values in an enumeration's tables, in order."""
+    values: list[EnumValue] = []
+    end = 0
+    for start, stop, header, rows in tables(lines):
+        # A table of deprecated values says so in the text above it.
+        prose = "\n".join(lines[end:start]).replace("*", "")
+        end = stop
+        for value in table_values(header, rows):
+            value.deprecated = bool(DEPRECATION.search(prose))
+            values.append(value)
+    return values
+
+
+# These tables list constants of the operating system, not of the class.
+FOREIGN_CONSTANTS = {"urlconnection.error"}
+
+
+def parse_constants(page: Page) -> None:
+    """Read the constants of a class, or the values of an enumeration's page.
+
+    They have no descriptions of their own. The tables are under a
+    "Constants" heading, in the notes, or in the description of the member
+    that takes them.
+    """
+    if page.kind not in ("Class", "Module", "DataType", "Interface", "Enumeration"):
+        return
+    enumeration = page.kind == "Enumeration"
+    described = {m.anchor for m in page.members}
+    seen: set[str] = set()
+    top = 0
+    for section in page.sections[1:]:
+        if section.key == "enumerations":
+            top = section.level
+        elif section.level <= top:
+            top = 0
+        if top:
+            continue
+        for start, _, header, rows in tables(section.lines):
+            word = "enum" if enumeration else "constant"
+            if not (
+                any("constant" in h or word in h for h in header)
+                or section.key.endswith("constants")
+            ):
+                continue
+            anchors = [m.group(1).strip() for m in map(ANCHOR.match, section.lines[:start]) if m]
+            if anchors and anchors[-1] in FOREIGN_CONSTANTS:
+                continue
+            in_members = section.key in DESCRIPTION_SECTIONS and anchors and anchors[-1] in described
+            if not in_members and not section.anchor:
+                # The id Sphinx gives the heading on the public page.
+                section.anchor = re.sub(r"[^a-z0-9]+", "-", section.key).strip("-")
+            for value in table_values(header, rows):
+                # The documentation lists these on the controls that use them.
+                owner = "DragItem" if value.name.startswith("DragAction") else page.symbol
+                qualified = f"{owner}.{value.name}"
+                if qualified.lower() in seen:
+                    continue
+                if owner != page.symbol and page.docname.startswith("api/deprecated/"):
+                    continue  # Only the listing page is deprecated.
+                seen.add(qualified.lower())
+                page.constants.append(
+                    Member(
+                        anchor=anchors[-1] if in_members else section.anchor,
+                        qualified=qualified,
+                        name=value.name,
+                        signature=f"= {value.number}" if value.number else "",
+                        kind="enum value" if enumeration else "constant",
+                        body=[],
+                        suffix=".members.md" if in_members else ".md",
+                    )
+                )
 
 
 # --------------------------------------------------------------------------
@@ -532,7 +635,7 @@ def summary_flags(page: Page) -> dict[str, tuple[str, str]]:
     found: dict[str, tuple[str, str]] = {}
 
     for section in page.sections:
-        kind = SUMMARY_SECTIONS.get(section.title.strip().lower())
+        kind = SUMMARY_SECTIONS.get(section.key)
         if not kind:
             continue
         lines = section.lines
@@ -552,7 +655,7 @@ def summary_flags(page: Page) -> dict[str, tuple[str, str]]:
                 label_match = REF_LABEL.search(row[0])
                 if not label_match:
                     continue
-                flags = []
+                flags = ["shared"] if section.key.startswith(("shared ", "class ")) else []
                 for index, column in enumerate(columns):
                     if index >= len(row) or CHECK not in row[index]:
                         continue
@@ -610,10 +713,8 @@ class Resolver:
         # label -> the generated file that holds its anchor
         self.members: dict[str, str] = {}
         for docname, page in pages.items():
-            for enumeration in page.enumerations:
-                self.members[enumeration.anchor] = docname + ".md"
-            for member in page.members:
-                self.members[member.anchor] = docname + ".members.md"
+            for member in page.enumerations + page.members:
+                self.members[member.anchor] = docname + member.suffix
         self.unresolved: Counter = Counter()
 
     def _page(self, target: str) -> str | None:

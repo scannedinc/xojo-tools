@@ -736,7 +736,7 @@ def render_page(page: Page, renderer: Renderer) -> str:
         lines += renderer.block(page.preamble, page.docname)
 
     for section in rest:
-        if section.title.strip().lower() in DESCRIPTION_SECTIONS:
+        if section.key in DESCRIPTION_SECTIONS:
             continue
         level = min(max(section.level, 2), 6)
         heading = renderer.inline(section.title, page.docname)
@@ -772,7 +772,7 @@ def render_members(page: Page, renderer: Renderer) -> str:
     for member in page.members:
         by_kind.setdefault(member.kind, []).append(member)
 
-    for kind in ("property", "method", "event", "constant", "enumeration"):
+    for kind in ("property", "method", "event", "constant", "enumeration", "delegate"):
         members = by_kind.get(kind)
         if not members:
             continue
@@ -817,7 +817,7 @@ def tsv(path: Path, header: tuple[str, ...], rows: list[tuple[str, ...]]) -> Non
 
 def first_sentence(page: Page, renderer: Renderer) -> str:
     for section in page.sections:
-        if section.title.strip().lower() != "description":
+        if section.key != "description":
             continue
         for line in section.lines:
             stripped = line.strip()
@@ -1018,9 +1018,10 @@ def run_build(args: argparse.Namespace) -> int:
 
     for docname, page in pages.items():
         flags = summary_flags(page)
-        for member in page.members + page.enumerations:
+        for member in page.members + page.enumerations + page.constants:
             entry = flags.get(member.anchor)
-            if entry:
+            # A constant shares the anchor of the member that describes it.
+            if entry and member.kind not in ("constant", "enum value"):
                 member.kind, member.flags = entry[0] or member.kind, entry[1]
             if page.deprecated:
                 member.deprecated = True
@@ -1098,9 +1099,7 @@ def run_build(args: argparse.Namespace) -> int:
                 first_sentence(page, renderer),
             )
         )
-        files = [(m, f"{docname}.members.md") for m in page.members]
-        files += [(m, f"{docname}.md") for m in page.enumerations]
-        for member, file in files:
+        for member in page.members + page.enumerations + page.constants:
             # As with the page rows above: the harvested version/replacement
             # describe the member only when the member itself is deprecated.
             # A current member whose body merely discusses a deprecation must
@@ -1116,7 +1115,7 @@ def run_build(args: argparse.Namespace) -> int:
                         member.deprecated_in if member.deprecated else "",
                         member.replacement if member.deprecated else "",
                     ),
-                    path := f"{file}#{member.anchor}",
+                    path := f"{docname}{member.suffix}#{member.anchor}",
                 )
             )
             for value in member.values:

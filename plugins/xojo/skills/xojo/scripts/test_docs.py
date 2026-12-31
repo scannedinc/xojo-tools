@@ -21,6 +21,8 @@ What they pin:
 - enumerations and their values reach members.tsv from every layout the
   documentation uses, with their numbers and deprecations, and each path
   lands on an anchor
+- constants, delegates, and members under linked headings reach
+  members.tsv with the right name, kind, and flags
 - a damaged archive raises ArchiveError, and a sync never touches the
   download folder of another one that is still running
 - the numeric argument validators reject nan, inf, and finite values
@@ -427,9 +429,88 @@ Alignment
 """
 
 
+CLASS = """\
+Class
+
+=======
+Gadget
+=======
+
+:doc:`Shared Properties</getting_started/properties>`
+-----------------------------------------------------
+
+.. csv-table::
+   :header: "Name", "Type", "Read-Only"
+
+   :ref:`Count<gadget.count>`, Integer, ✓
+
+:doc:`Constants</getting_started/constants>`
+--------------------------------------------
+
+.. csv-table::
+   :header: "Value", "Class Constant"
+
+   "7", "MaxSize"
+
+Property descriptions
+---------------------
+
+.. _gadget.count:
+
+Gadget.Count
+
+.. rst-class:: forsearch
+
+For iOS:
+
+**Count** As Integer
+
+  How many.
+
+  .. csv-table::
+     :header: "Class Constant", "Description"
+
+     "NoLimit", "No limit."
+     ":doc:`Other</api/other>`.Elsewhere", "Not a constant of this class."
+
+.. _gadget.legend:
+
+Gadget.Legend
+
+**Title** As String
+
+.. _gadget.back:
+
+Gadget.Border
+
+**Back** As Double
+
+.. _gadget.unlabelled:
+
+**Unlabelled** As String
+
+Delegate descriptions
+---------------------
+
+.. _gadget.callback:
+
+Gadget.Callback
+
+**Callback**\\(value As Variant)
+
+Notes
+-----
+
+.. csv-table::
+   :header: "Constants"
+
+   "GADGET_BLOB"
+"""
+
+
 class EnumerationTests(RunBuildFixture):
-    def rows(self):
-        sources = {"api/crypto": ENUMERATIONS, "api/deprecated/report": HEADLESS}
+    def rows(self, sources=None):
+        sources = sources or {"api/crypto": ENUMERATIONS, "api/deprecated/report": HEADLESS}
         self.write_inventory(sources)
         for docname, text in sources.items():
             self.write_source(docname, text)
@@ -456,8 +537,22 @@ class EnumerationTests(RunBuildFixture):
             "Report.Alignment.Left": ("enum value", "= 0", "deprecated"),
         })
 
+    def test_members_constants_and_delegates_are_indexed(self):
+        found = {name: tuple(row[:3]) for name, row in self.rows({"api/gadget": CLASS}).items()}
+        self.assertEqual(found, {
+            "Gadget.Count": ("property", "As Integer", "shared,read-only"),
+            "Gadget.Legend": ("property", "As String", ""),
+            "Gadget.Back": ("property", "As Double", ""),
+            "Gadget.Unlabelled": ("property", "As String", ""),
+            "Gadget.Callback": ("delegate", "(value As Variant)", ""),
+            "Gadget.MaxSize": ("constant", "= 7", ""),
+            "Gadget.NoLimit": ("constant", "", ""),
+            "Gadget.GADGET_BLOB": ("constant", "", ""),
+        })
+
     def test_every_path_lands_on_an_anchor(self):
-        for name, row in self.rows().items():
+        sources = {"api/crypto": ENUMERATIONS, "api/deprecated/report": HEADLESS, "api/gadget": CLASS}
+        for name, row in self.rows(sources).items():
             with self.subTest(name):
                 file, _, anchor = row[-1].partition("#")
                 page = (self.dest / file).read_text(encoding="utf-8")

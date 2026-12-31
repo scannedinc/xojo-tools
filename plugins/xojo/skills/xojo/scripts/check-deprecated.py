@@ -86,7 +86,7 @@ def load_index() -> dict[str, tuple[str, str, str, str]]:
     the bare form is the only way to catch a member on an instance variable, and
     it is only safe when no current API uses the same name.
 
-    Enumerations and their values are always written with their full name, so
+    Constants, enumerations, and their values are always written with their full name, so
     they are matched only that way. They say nothing about the bare name: a
     value named `Edit` must not silence `RecordSet.Edit`.
     """
@@ -126,7 +126,7 @@ def load_index() -> dict[str, tuple[str, str, str, str]]:
                 continue
             leaf = symbol.split(".")[-1].lower()
             entry = (symbol, c[ver], c[rep], c[note])
-            if c[kind] in ("enumeration", "enum value"):
+            if c[kind] in ("constant", "enumeration", "enum value"):
                 if "deprecated" in c[flag_col]:
                     scoped.setdefault(symbol.lower(), entry)
                 continue
