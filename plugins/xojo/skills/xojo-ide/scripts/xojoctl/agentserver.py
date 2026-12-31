@@ -63,10 +63,12 @@ class AgentCommandError(XojoError):
         super().__init__("%s failed: %s" % (command, message))
         self.status = status
         self.reason = message
-        # "Could not reload X. Try reloading the entire project instead."
-        self.wants_project_reload = (
+        # "Could not reload X" is an item the IDE does not have. "Unable to
+        # reload: X" is a file it cannot read, and reloading the project then
+        # leaves the item out behind a dialog. Both advise that reload.
+        self.unknown_item = (
             command == "ReloadProjectItem" and status == 400
-            and "entire project" in message.lower())
+            and message.lower().startswith("could not reload"))
 
 
 # --------------------------------------------------------------------------

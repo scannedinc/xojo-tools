@@ -1110,7 +1110,7 @@ def _agent_reload(res: Result, server: AgentServer, items: Sequence[str],
                 server.call("ReloadProjectItem", itemName=t["bare"])
             except AgentCommandError as exc:
                 t["error"] = exc.reason
-                t["whole"] = exc.wants_project_reload and bool(t["file"])
+                t["whole"] = exc.unknown_item and bool(t["file"])
                 missing.append(t)
         # As over IDE Communicator: an item the manifest on disk names is
         # real, and only a whole-project reload can add it to the IDE's copy.

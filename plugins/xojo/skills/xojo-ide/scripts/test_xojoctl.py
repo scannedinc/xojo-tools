@@ -2279,7 +2279,8 @@ def test_agent_server() -> None:
                ["ReloadProjectItem", "StopApp", "ReloadProject"]))
         check("and says what the server answered",
               doc["notes"][0]["targets"][0]["error"], mock.refusal)
-        asks, mock.refusal = mock.refusal, "The file could not be read."
+        asks, mock.refusal = mock.refusal, (
+            "Unable to reload: Alpha. Try reloading the entire project instead.")
         code, doc = run("reload", "--discard", "--file", alpha)
         check("any other refusal is an error and discards nothing more",
               (code, mock.refusal in doc["error"]["message"], mock.names()),
