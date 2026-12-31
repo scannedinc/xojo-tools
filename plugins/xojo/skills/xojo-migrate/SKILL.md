@@ -127,7 +127,7 @@ Listing the rule ids matters: when a rename turns out wrong three commits later,
 
 ## IDE session discipline
 
-**The project is open in the IDE only while the IDE is doing something for you, and closed before you edit anything on disk.** The IDE loads the whole project into memory and never watches the disk: while a project sits open, disk edits are invisible to its analyze, a single IDE-side save silently overwrites them, and the open window reads as an invitation for the user to keep working in an IDE whose in-memory state the workflow is about to discard. Closing before you edit makes all three impossible instead of merely unlikely.
+**The project is open in the IDE only while the IDE is doing something for you, and closed before you edit anything on disk.** The IDE loads the whole project into memory and, outside Agentic Mode, never watches the disk: while a project sits open, disk edits are invisible to its analyze, a single IDE-side save silently overwrites them, and the open window reads as an invitation for the user to keep working in an IDE whose in-memory state the workflow is about to discard. Closing before you edit makes all three impossible instead of merely unlikely. It matters more in Agentic Mode (`AgenticMode=True` in the `.xojo_project`), not less: there the IDE does reload changed files by itself, but late, unreliably, and possibly halfway through a batch of edits.
 
 Every IDE interaction is therefore a bracketed session, and edits happen only between sessions:
 
@@ -137,7 +137,7 @@ open → analyze → close → edit on disk → open → analyze → close → c
 
 **One command runs the whole bracket.** `xojoctl analyze --project <path> --discard` is the session: it discard-closes a stale open copy of the project, opens it fresh from disk, analyzes, and closes without saving—verified rather than assumed, and exit 4 means the bracket broke and the project is still open, which is not a state to edit in. Use it for every checkpoint. The rules below govern the manual commands (`open`, `analyze`, `close`) when a step must run separately.
 
-- **This costs nothing.** With the commands this workflow uses, making an open IDE see disk edits is already a close and a reopen (the xojo-ide skill's editing-and-reload reference), so the close/open pair is being paid at every checkpoint regardless. The discipline only moves the close to *before* the edits, so no moment exists in which an open IDE and newer disk files disagree—a reasoning even `xojoctl reload` does not change (this workflow deliberately does not use it): a reload happens after the edits, and the hazard is the open window during them.
+- **Close first for safety, not speed.** Since Xojo 2026r3, `xojoctl reload` can make an open IDE see disk edits without a close and a reopen. This workflow deliberately does not use it: a reload happens after the edits, and the hazard is the open project during them. Closing *before* the edits leaves no moment in which an open IDE and newer disk files disagree. On an older IDE the discipline costs nothing extra, because a reload there is a close and a reopen anyway.
 - **A session may begin with the project already open.** The checkpoint command handles it: a stale open copy of the target is discard-closed and the project reopened fresh, so phase 0's reopen and the user's phase 1 converter run (once saved) hand off cleanly. What the discipline forbids is *editing* while the project sits open, not finding it open.
 - **End an analyze session with `close --discard`.** The session made nothing worth saving, and the disk—where git is—is the migration's only source of truth; a `--save` here would let the IDE write its in-memory copy over it. The one deliberate `--save` in this workflow is phase 0's analysis-warnings step, which needs the IDE to write the settings record as the project closes.
 - **Confirm the frontmost project first.** Xojo is single-instance and `xojoctl` acts on the frontmost open project. If anything else may be open in the IDE, run `projects` before `analyze` or `close`—an unchecked session can report on, or close, a project that is not yours.
@@ -446,6 +446,8 @@ Then the checklist:
 - [ ] Other-platform `#If` branches named as compiler-unverified; per-target Analyze/build requested
 - [ ] Analyze Project clean of deprecations; full app run-through done
 - [ ] No commit left in a known-broken state
+
+**If the project uses Agentic Mode and any session ran through xojoctl, tell the user to relaunch Xojo before they go back to working in it.** On Xojo 2026r4, opening a project through xojoctl stops the IDE's automatic reload of changed files until Xojo is relaunched, and the IDE does not say so. An agent that relies on that reload would then edit files the IDE never picks up, and a later save in the IDE would overwrite them.
 
 Hand the branch to the user; do not merge or push. If a category turns out wrong later, `git revert` that one commit, which is the whole reason the work was batched this way.
 
