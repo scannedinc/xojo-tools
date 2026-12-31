@@ -2705,6 +2705,8 @@ def test_settings() -> None:
         return code, json.loads(text)["result"] if json_out else text
 
     old_windows, old_reg = X.IS_WINDOWS, sys.modules.get("winreg")
+    old_pids = X.xojo_pids
+    set_global("xojo_pids", set)
     sys.modules["winreg"] = reg
     try:
         set_global("IS_WINDOWS", False)
@@ -2743,8 +2745,17 @@ def test_settings() -> None:
                 code = exc.code
             check("settings %s is refused" % " ".join(bad), code, X.EX_USAGE)
         check("a refused value writes nothing", reg.writes, 2)
+
+        set_global("xojo_pids", lambda: {1})
+        check("a change is refused while Xojo runs, writing nothing",
+              (run("keep-running", "true")[0], reg.writes), (X.EX_USAGE, 2))
+        check("reading works while Xojo runs", run("keep-running"),
+              (0, {"settings": {"keep-running": False}}))
+        check("the value it already has is accepted while Xojo runs",
+              run("keep-running", "false")[0], 0)
     finally:
         set_global("IS_WINDOWS", old_windows)
+        set_global("xojo_pids", old_pids)
         if old_reg is None:
             del sys.modules["winreg"]
         else:

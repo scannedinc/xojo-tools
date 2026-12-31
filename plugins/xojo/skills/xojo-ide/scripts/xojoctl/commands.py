@@ -1381,6 +1381,12 @@ def cmd_settings(args: argparse.Namespace, res: Result) -> None:
     if args.value is not None:
         previous, value = value, args.value == "true"
         if value != previous:
+            # A running IDE ignores the registry and writes its own copy back.
+            if xojo_pids():
+                raise XojoError(
+                    "Xojo is running and would overwrite the change. Quit "
+                    "Xojo and run this again, or change 'When closing last "
+                    "window' in Xojo itself, under Edit > Options > General.")
             write_keep_running(value)
         res.result = {"previous": previous, "changed": value != previous}
     res.result["settings"] = {"keep-running": value}

@@ -92,7 +92,8 @@ OTHER VERIFIED BEHAVIOR
     CloseProject(False) + OpenFile(p) script on the only open project kills
     the IDE before OpenFile runs, so the pre-2026r3 reload holds a
     placeholder project open across it (2026r3 beta 68031). The setting
-    "When closing last window" turns this off; see settings.py.
+    "When closing last window" turns this off; see settings.py. A running IDE
+    ignores a registry edit and writes its own value back (2026r2).
 
 RELOAD (Xojo 2026r3; verified on beta 68031, Windows)
 ------------------------------------------------------

@@ -407,7 +407,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="list, show or change Xojo's settings (Windows)",
         description="With no arguments, lists the settings. With a name, "
                     "shows that setting. With a name and a value, changes "
-                    "it. Windows only. Does not contact the IDE.\n\n"
+                    "it; quit Xojo first, because a running IDE overwrites "
+                    "the change. Windows only.\n\n"
                     "keep-running: true keeps Xojo running after its last "
                     "window closes, so the next open does not wait for a "
                     "launch. false makes Xojo quit.")

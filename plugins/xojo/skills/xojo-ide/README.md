@@ -137,13 +137,13 @@ xojoctl agent GetMessages startIndex=0
 
 ### Keep Xojo running on Windows
 
-On Windows, Xojo can quit when its last window closes. Closing and reopening your only project then costs a full launch, which is slow, and `xojoctl` cannot start the IDE again. Tell Xojo to stay open:
+On Windows, Xojo can quit when its last window closes. Closing and reopening your only project then costs a full launch, which is slow, and `xojoctl` cannot start the IDE again. To make Xojo stay open, quit it, then run:
 
 ```sh
 xojoctl settings keep-running true
 ```
 
-This is "When closing last window" in Xojo's own settings. `settings keep-running false` makes Xojo quit instead, `settings keep-running` shows the current value, and `settings` alone lists every setting `xojoctl` can change. A copy of Xojo that is already running may not notice the change until you relaunch it.
+This is "When closing last window" in Xojo's own settings. `settings keep-running false` makes Xojo quit instead, `settings keep-running` shows the current value, and `settings` alone lists every setting `xojoctl` can change. `xojoctl` refuses to change a setting while Xojo is running, because Xojo would overwrite it.
 
 ### Analyze the project
 
