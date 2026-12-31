@@ -121,7 +121,7 @@ def attach_spans(diagnostics: List[Dict[str, Any]], answer: Dict[str, Any]) -> b
         found = [d for d in diagnostics
                  if d["kind"] == "project" and d["severity"] == severity]
         entries = answer.get(severity + "s") or []
-        if len(found) != len(entries):
+        if not isinstance(entries, list) or len(found) != len(entries):
             return False
         pairs += zip(found, entries)
     for d, entry in pairs:

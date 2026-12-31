@@ -1677,6 +1677,8 @@ def test_analyze_session() -> None:
               spans(other), [None, None])
         check("session: so does one with fewer entries",
               spans(dict(entries, errors=[])), [None, None])
+        check("session: and one that is not in the known form",
+              spans(dict(entries, errors=5)), [None, None])
         set_global("AGENT_ANSWER_WAIT", 0.1)
         check("session: so does a missing file", spans(None), [None, None])
         for label, over in (("Agentic Mode off", {"agentic": "False"}),

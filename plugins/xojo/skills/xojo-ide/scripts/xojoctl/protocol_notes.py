@@ -114,6 +114,24 @@ RELOAD (Xojo 2026r3; verified on beta 68031, Windows)
 *   DoCommand("CheckProjectErrors") crashes beta 68031 on Windows, even on
     the stock desktop template; analyze is unusable there until a fix ships.
 
+XOJOCOMPILEERRORS.JSON (verified on 2026r4 build 2026.04, macOS)
+----------------------------------------------------------------
+Established by analyzing one project over both channels, with 30 deliberate
+deprecations and a compile error on lines with accents, emoji, continuations
+and whole-statement highlights, and comparing each position with its line.
+*   DoCommand("CheckProjectErrors") over IDE Communicator writes the file
+    beside the manifest when AgenticMode=True, with the same content as the
+    agent server's CompileProject. With AgenticMode=False it writes none.
+    Where both were timed, the file was there before the reply.
+*   Its entries come in the order of the buildError reply, with the same
+    messages and positions.
+*   matchStart and matchLength count UTF-8 BYTES of "code", not characters.
+*   A region at the start of the line can have matchStart -1 and a
+    matchLength one too long, so their sum is still its end. -1 with length
+    0 marks nothing.
+*   "match" is empty for the -1 regions and cut wrongly after non-ASCII
+    text. buildError's "source" is cut wrongly there too.
+
 TRANSPORT
 ---------
     macOS/Linux  AF_UNIX at /tmp/<name> (default XojoIDE, override XOJO_IPCPATH)

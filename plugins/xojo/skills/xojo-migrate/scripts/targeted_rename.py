@@ -8,8 +8,8 @@ receiver-verified worklist, and this edits nothing else: the same member
 name one line away is not touched.
 
 When every flag for a member on a line carries a `span` (Xojo 2026r4,
-project in Agentic Mode), exactly the occurrences it points at rename,
-provided the line on disk is still the line the IDE read. Without
+project in Agentic Mode), exactly the occurrences the spans point at
+rename. A span that contradicts the line on disk refuses it. Without
 spans, precision stops at the line and the honest maximum is
 occurrence accounting: when the flagged line holds exactly as
 many `.Old` occurrences (in code -- strings and comments are masked) as
@@ -118,24 +118,42 @@ def gather(doc, mapping, root):
 
 
 def pinpoint(spans, line, occurrences):
-    """The occurrences the spans point at, or None unless all are certain.
+    """Settle a line by its flags' spans: (flagged, exact, problem).
 
-    A span may cover a whole statement, so it settles a flag only when it
-    holds the member once.
+    exact lists the occurrences the spans point at. It is None when only
+    counting can settle the line: a flag has no span, or a span covers a
+    whole statement that holds the member more than once. problem says why
+    the spans contradict the line, which must then not be renamed at all.
     """
     code = line.strip()
     indent = len(line) - len(line.lstrip())
-    hits = {}
+    regions = set()
     for span in spans:
-        if not isinstance(span, dict) or str(span.get("code")).strip() != code:
-            return None
-        start = indent + span["start"]
+        if span is None:
+            continue
+        start, length = (span.get(k) if isinstance(span, dict) else None
+                         for k in ("start", "length"))
+        if type(start) is not int or type(length) is not int:
+            return 0, None, "a flag's span is malformed"
+        if str(span.get("code")).strip() != code:
+            return 0, None, ("the line changed since the analysis; "
+                             "analyze again")
+        regions.add((indent + start, indent + start + length))
+    # Two flags on the same region are one site.
+    flagged = len(regions) + sum(1 for span in spans if span is None)
+    hits, countable = {}, None in spans
+    for start, end in regions:
         inside = [m for m in occurrences
-                  if start <= m.start() and m.end() <= start + span["length"]]
-        if len(inside) != 1:
-            return None
-        hits[inside[0].start()] = inside[0]
-    return list(hits.values()) if len(hits) == len(spans) else None
+                  if start <= m.start() and m.end() <= end]
+        if not inside:
+            return 0, None, "a flag points at no occurrence"
+        if len(inside) > 1:
+            countable = True
+        else:
+            hits[inside[0].start()] = inside[0]
+    if countable:
+        return flagged, None, None
+    return flagged, list(hits.values()), None
 
 
 def rename(work, apply_):
@@ -168,10 +186,13 @@ def rename(work, apply_):
             spans = []
             for old, new, flags in sorted(by_file[path][line_no],
                                           key=lambda w: w[:2]):
-                flagged = len(flags)
                 occ = list(member[old].finditer(mline))
                 undotted = list(bare[old].finditer(mline))
-                exact = pinpoint(flags, lines[line_no - 1], occ + undotted)
+                flagged, exact, problem = pinpoint(
+                    flags, lines[line_no - 1], occ + undotted)
+                if problem:
+                    ambiguous.append(f"{path}:{line_no} {old}: {problem}")
+                    continue
                 if exact is not None:
                     # What a flagged undotted name is, a member of Self or
                     # a global, still decides its replacement.

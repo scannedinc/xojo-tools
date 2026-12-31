@@ -277,15 +277,41 @@ class RenameTests(unittest.TestCase):
         self.assertEqual(line, same)
         self.assertIn("3 occurrence(s) in code, 2 flagged", out)
 
-    def test_span_for_another_version_of_the_line_is_ignored(self):
+    def test_two_flags_on_one_occurrence_are_one_site(self):
+        # Counting them as two would rename b.Trim, which nobody flagged.
+        line, _ = self.rename_line("n = a.Trim + b.Trim", {"Trim": "Trimmed"},
+                                   ("Trim", "Trim", 1), ("Trim", "Trim", 1))
+        self.assertEqual(line, "n = a.Trimmed + b.Trim")
+
+    def test_applying_the_same_document_twice_changes_nothing_more(self):
+        line, _ = self.rename_line(
+            "n = Self.ListCount + box.ListCount", {"ListCount": "RowCount"},
+            ("ListCount", "ListCount", 2))
+        _, out, _ = self.run_cli("--apply")
+        again = (self.root / "S.xojo_code").read_text().split("\n")[4].strip()
+        self.assertEqual(again, line)
+        self.assertIn("renamed: 0", out)
+
+    def test_span_that_contradicts_the_line_refuses_it(self):
+        # One occurrence and one flag, so counting would rename mine.Trim.
         def stale(diags):
-            diags[0]["span"]["code"] = "n = x.ListCount + box.ListCount"
-        self.edit_spans = stale
-        same = "n = Self.ListCount + box.ListCount"
-        line, out = self.rename_line(same, {"ListCount": "RowCount"},
-                                     ("ListCount", "ListCount", 2))
-        self.assertEqual(line, same)
-        self.assertIn("OCCURRENCE-AMBIGUOUS", out)
+            diags[0]["span"]["code"] = "n = box.Trim"
+
+        def malformed(diags):
+            del diags[0]["span"]["length"]
+
+        def nothing(diags):
+            pass
+        for edit, same, text, why in (
+                (stale, "n = mine.Trim", "Trim", "changed since"),
+                (malformed, "n = mine.Trim", "Trim", "malformed"),
+                (nothing, "x = lbl.Foo + mine.Trim", "Foo", "no occurrence")):
+            with self.subTest(why):
+                self.edit_spans = edit
+                line, out = self.rename_line(same, {"Trim": "Trimmed"},
+                                             ("Trim", text, 1))
+                self.assertEqual(line, same)
+                self.assertIn(why, out)
 
     def test_unlocated_document_without_root_exits(self):
         self.docfile.write_text(json.dumps(
