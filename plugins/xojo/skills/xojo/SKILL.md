@@ -50,11 +50,11 @@ The skill has two tab-separated files. Each file has one row per item. Grep the 
 
 On a class row, `kind` is what the page declares, for example `Class`, `Method`, `Keyword`, `DataType`, `Interface`, `Module`, `Operator`, or `Constant`. `kind` is empty for guides and index pages.
 
-Index names have the form `Type.Member`. They are for lookup, not code to copy. Call an instance member on a value of the type: `String.Middle` in the index is `myString.Middle(0, 3)` in code. Only these are called through the type name:
+Index names have the form `Type.Member`. They are for lookup, not code to copy. Call an instance member on a value of the type: `String.Middle` in the index is `myString.Middle(0, 3)` in code. These are called through the type name:
 
 - members with `shared` in `flags`, for example `DateTime.Now`
 - constants and enumeration values, for example `SQLitePreparedStatement.SQLITE_TEXT`
-- everything in a module (`kind` is `Module` in `classes.tsv`), for example `System.FontAt(0)`
+- everything in a module (`kind` is `Module` in `classes.tsv`), for example `System.FontAt(0)` and `SpecialFolder.Documents`
 
 `flags` can also hold `read-only` and `deprecated`.
 

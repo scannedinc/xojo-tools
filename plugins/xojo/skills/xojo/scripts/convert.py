@@ -147,6 +147,25 @@ DESCRIPTION_SECTIONS = {
     "enumeration descriptions": "enumeration",
 }
 
+# Pages whose kind is wrong. Checked with the compiler of Xojo 2026r4.
+PAGE_KINDS = {
+    "api/files/specialfolder": "Module",
+    "api/hardware/gameinputdevice": "Class",
+    "api/windows/oleparameter": "Class",
+}
+# Shared members that the documentation does not mark. Checked the same way.
+SHARED = {
+    "desktopcolorpicker.close",
+    "desktopcolorpicker.isvisible",
+    "font.accessibilityfontsize",
+    "iossplitview.available",
+    "mobileapplication.version",
+    "mobilemotion.handle",
+    "random.uuid",
+    "thread.startmethod",
+    "webthread.startmethod",
+}
+
 ADMONITIONS = {
     "note": "Note",
     "important": "Important",
@@ -225,6 +244,7 @@ class Page:
     enumerations: list[Member] = field(default_factory=list)
     # Constants, and the values on an enumeration's own page.
     constants: list[Member] = field(default_factory=list)
+    summaries: dict[str, Summary] = field(default_factory=dict)
     deprecated: bool = False
     deprecated_in: str = ""
     replacement: str = ""
@@ -334,6 +354,7 @@ def parse_page(docname: str, text: str) -> Page:
     # that merely mentions a deprecation is not itself deprecated. The version
     # and replacement still come from the notice, which sits above Description.
     page.deprecated_in, page.replacement = deprecation(text)
+    page.kind = PAGE_KINDS.get(docname, page.kind)
 
     for section in sections:
         kind = DESCRIPTION_SECTIONS.get(section.key)
@@ -341,10 +362,13 @@ def parse_page(docname: str, text: str) -> Page:
             page.members.extend(parse_members(section.lines, kind))
     parse_enumerations(page)
     parse_constants(page)
+    page.summaries = summaries(page)
     if docname.startswith("api/"):
         for member in page.members:
             if "." not in member.qualified:
                 member.qualified = f"{page.symbol}.{member.name}"
+        for member in page.members + page.enumerations:
+            correct_name(page, member, page.summaries.get(member.anchor.lower()))
 
     return page
 
@@ -497,6 +521,10 @@ def table_values(header: list[str], rows: list[list[str]]) -> list[EnumValue]:
         (n for n, h in enumerate(header) if n != name_at and h in ("value", "integer value", "error code")),
         None,
     )
+    if header[:2] == ["value", "description"] and all(r[0].strip().isdigit() for r in rows):
+        # Two tables give the name only as a description: "0", "Right facing".
+        rows = [[r[1].split()[0], r[0]] for r in rows if len(r) > 1 and r[1].strip()]
+        number_at = 1
     values = []
     for row in rows:
         match = VALUE_NAME.match(row[name_at].strip()) if name_at < len(row) else None
@@ -538,7 +566,7 @@ def parse_constants(page: Page) -> None:
         return
     enumeration = page.kind == "Enumeration"
     described = {m.anchor for m in page.members}
-    seen: set[str] = set()
+    seen: dict[str, Member] = {}
     top = 0
     for section in page.sections[1:]:
         if section.key == "enumerations":
@@ -565,22 +593,24 @@ def parse_constants(page: Page) -> None:
                 # The documentation lists these on the controls that use them.
                 owner = "DragItem" if value.name.startswith("DragAction") else page.symbol
                 qualified = f"{owner}.{value.name}"
-                if qualified.lower() in seen:
+                signature = f"= {value.number}" if value.number else ""
+                if earlier := seen.get(qualified.lower()):
+                    # A later table can add the number.
+                    earlier.signature = earlier.signature or signature
                     continue
                 if owner != page.symbol and page.docname.startswith("api/deprecated/"):
                     continue  # Only the listing page is deprecated.
-                seen.add(qualified.lower())
-                page.constants.append(
-                    Member(
-                        anchor=anchors[-1] if in_members else section.anchor,
-                        qualified=qualified,
-                        name=value.name,
-                        signature=f"= {value.number}" if value.number else "",
-                        kind="enum value" if enumeration else "constant",
-                        body=[],
-                        suffix=".members.md" if in_members else ".md",
-                    )
+                constant = Member(
+                    anchor=anchors[-1] if in_members else section.anchor,
+                    qualified=qualified,
+                    name=value.name,
+                    signature=signature,
+                    kind="enum value" if enumeration else "constant",
+                    body=[],
+                    suffix=".members.md" if in_members else ".md",
                 )
+                seen[qualified.lower()] = constant
+                page.constants.append(constant)
 
 
 # --------------------------------------------------------------------------
@@ -625,46 +655,64 @@ REF_LABEL = re.compile(r":ref:`[^`<]*<([^`>]+)>`")
 CHECK = "✓"
 
 
-def summary_flags(page: Page) -> dict[str, tuple[str, str]]:
-    """Read a page's summary tables for each member's kind and flags.
+@dataclass
+class Summary:
+    """A member's row in a summary table."""
 
-    The summary rows name their member with a :ref: role, so the label in that
-    role joins a table row to the description block that carries the same
-    anchor, so no fuzzy name matching is required.
+    name: str
+    kind: str
+    flags: str
+
+
+def summaries(page: Page) -> dict[str, Summary]:
+    """Each member's row in the page's summary tables, by lowercase label.
+
+    The rows name their member with a :ref: role, so the label in that role
+    joins a row to the description block that carries the same anchor. The two
+    differ in case on a few pages.
     """
-    found: dict[str, tuple[str, str]] = {}
-
+    found: dict[str, Summary] = {}
+    anchors = {m.anchor.lower() for m in page.members + page.enumerations}
     for section in page.sections:
         kind = SUMMARY_SECTIONS.get(section.key)
         if not kind:
             continue
-        lines = section.lines
-        i = 0
-        while i < len(lines):
-            match = DIRECTIVE.match(lines[i])
-            if not match or match.group(2).lower() != "csv-table":
-                i += 1
-                continue
-            indent = len(match.group(1))
-            body, i = collect_indented(lines, i + 1, indent)
-            header, rows = parse_csv_table(body)
-            columns = [h.strip().lower() for h in header]
+        for _, _, columns, rows in tables(section.lines):
             for row in rows:
-                if not row:
-                    continue
-                label_match = REF_LABEL.search(row[0])
-                if not label_match:
+                label = REF_LABEL.search(row[0]) if row else None
+                if not label:
                     continue
                 flags = ["shared"] if section.key.startswith(("shared ", "class ")) else []
-                for index, column in enumerate(columns):
-                    if index >= len(row) or CHECK not in row[index]:
+                for column, cell in zip(columns, row):
+                    if CHECK not in cell:
                         continue
                     if "read" in column and "only" in column:
                         flags.append("read-only")
                     elif "shared" in column:
                         flags.append("shared")
-                found[label_match.group(1).strip()] = (kind, ",".join(flags))
+                name = ROLE_TEXT.sub(r"\1", row[0]).strip()
+                key = label.group(1).strip().lower()
+                # A few rows link to a different member than they name.
+                named = f"{key.rpartition('.')[0]}.{name.lower()}"
+                found[named if named in anchors else key] = Summary(name, kind, ",".join(flags))
     return found
+
+
+def correct_name(page: Page, member: Member, summary: Summary | None) -> None:
+    """Fix a qualified name that upstream copied from another member.
+
+    A member belongs to the class of its page; an enumeration can be borrowed
+    from another class. The anchor and the summary table agree on the name.
+    """
+    owner, _, name = member.qualified.rpartition(".")
+    anchor_name = member.anchor.lower().rpartition(".")[2]
+    if member.kind != "enumeration" or page.symbol.endswith("." + owner):
+        owner = page.symbol
+    if summary and name.lower() != summary.name.lower() == anchor_name:
+        member.name = name = summary.name
+    elif name.lower() == member.name.lower():
+        name = member.name
+    member.qualified = f"{owner}.{name}" if owner else name
 
 
 def parse_inventory_labels(path: Path) -> tuple[dict[str, str], list[str]]:

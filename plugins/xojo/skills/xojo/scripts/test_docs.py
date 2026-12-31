@@ -444,6 +444,16 @@ Gadget
 
    :ref:`Count<gadget.count>`, Integer, ✓
 
+:doc:`Properties</getting_started/properties>`
+----------------------------------------------
+
+.. csv-table::
+   :header: "Name", "Type", "Read-Only"
+
+   :ref:`Back<gadget.Back>`, Double, ✓
+   :ref:`Legend<gadget.back>`, String,
+   :ref:`TagAt<gadget.tagat>`, String,
+
 :doc:`Constants</getting_started/constants>`
 --------------------------------------------
 
@@ -451,6 +461,11 @@ Gadget
    :header: "Value", "Class Constant"
 
    "7", "MaxSize"
+
+.. csv-table::
+   :header: "Value", "Class Constant"
+
+   "1", "MinSize"
 
 Property descriptions
 ---------------------
@@ -471,6 +486,7 @@ For iOS:
      :header: "Class Constant", "Description"
 
      "NoLimit", "No limit."
+     "MinSize", "The smallest."
      ":doc:`Other</api/other>`.Elsewhere", "Not a constant of this class."
 
 .. _gadget.legend:
@@ -484,6 +500,12 @@ Gadget.Legend
 Gadget.Border
 
 **Back** As Double
+
+.. _gadget.tagat:
+
+Widget.Tag
+
+**Tag** As String
 
 .. _gadget.unlabelled:
 
@@ -542,7 +564,9 @@ class EnumerationTests(RunBuildFixture):
         self.assertEqual(found, {
             "Gadget.Count": ("property", "As Integer", "shared,read-only"),
             "Gadget.Legend": ("property", "As String", ""),
-            "Gadget.Back": ("property", "As Double", ""),
+            "Gadget.Back": ("property", "As Double", "read-only"),
+            "Gadget.TagAt": ("property", "As String", ""),
+            "Gadget.MinSize": ("constant", "= 1", ""),
             "Gadget.Unlabelled": ("property", "As String", ""),
             "Gadget.Callback": ("delegate", "(value As Variant)", ""),
             "Gadget.MaxSize": ("constant", "= 7", ""),

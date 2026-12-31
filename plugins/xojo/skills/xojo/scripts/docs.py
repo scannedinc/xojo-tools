@@ -38,6 +38,7 @@ from httpclient import RequestError, Session
 from progress import Progress, megabytes
 from convert import (
     DESCRIPTION_SECTIONS,
+    SHARED,
     md_path,
     unquote,
     Counter,
@@ -46,7 +47,6 @@ from convert import (
     Resolver,
     parse_inventory_labels,
     parse_page,
-    summary_flags,
 )
 
 BASE_URL = "https://documentation.xojo.com"
@@ -1017,12 +1017,13 @@ def run_build(args: argparse.Namespace) -> int:
             replacements[symbol] = (page.deprecated_in, page.replacement)
 
     for docname, page in pages.items():
-        flags = summary_flags(page)
         for member in page.members + page.enumerations + page.constants:
-            entry = flags.get(member.anchor)
+            entry = page.summaries.get(member.anchor.lower())
             # A constant shares the anchor of the member that describes it.
             if entry and member.kind not in ("constant", "enum value"):
-                member.kind, member.flags = entry[0] or member.kind, entry[1]
+                member.kind, member.flags = entry.kind, entry.flags
+            if member.kind in ("method", "property") and member.qualified.lower() in SHARED:
+                member.flags = ",".join(filter(None, ["shared", member.flags]))
             if page.deprecated:
                 member.deprecated = True
             if member.deprecated:
