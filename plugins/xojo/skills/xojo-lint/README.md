@@ -12,7 +12,7 @@ $ python3 scripts/xojo_lint.py format path/to/project
 
 ## What `check` finds
 
-The checker validates UTF-8 text containers, `#tag` and designer `Begin`/`End` structure, the order of items and designer properties, project manifest rows and item relationships, companion paths, resource chunk boundaries, UI-state records, and library archives. It reports three severities:
+The checker validates UTF-8 text containers, `#tag` and designer `Begin`/`End` structure, the order of items and designer properties, web layout breakpoints that Xojo would drop without a message, project manifest rows and item relationships, companion paths, resource chunk boundaries, UI-state records, and library archives. It reports three severities:
 
 - **error** — the file breaks its format. Errors always make the run fail.
 - **warning** — the file is unusual but usable, for example a UTF-8 byte order mark the IDE never writes. Warnings make the run fail only with `--warnings-as-errors`.

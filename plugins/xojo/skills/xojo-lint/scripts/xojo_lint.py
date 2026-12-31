@@ -302,6 +302,13 @@ BEGIN_RE = re.compile(
     r"^[ \t]*(?:Begin[ \t]+(?P<kind>\S+)(?:[ \t]+.*)?|"
     r"Begin(?P<compact_kind>[A-Z][A-Za-z0-9_.]*)[ \t]+.+)$"
 )
+BREAKPOINT_WIDTH_RE = re.compile(r"^Breakpoint [0-9]+$")
+# What a web layout breakpoint can override, casefolded.
+BREAKPOINT_PROPERTIES = {
+    "bold", "fontsize", "height", "italic", "left", "lockbottom", "lockleft",
+    "lockright", "locktop", "textalignment", "textcolor", "top", "underline",
+    "visible", "width",
+}
 IMAGE_RE = re.compile(r"^[ \t]*Image(?:\s+.*)?$")
 ITEM_ROW_RE = re.compile(
     r"^(?P<name>[^;]*);(?P<path>[^;]*);"
@@ -676,6 +683,100 @@ def validate_begin_blocks(path: Path, text: str) -> list[Diagnostic]:
     return diagnostics
 
 
+def designer_control_names(lines: Sequence[str]) -> set[str]:
+    """The controls of a designer tree, casefolded, as breakpoints name them.
+
+    An element of a control set carries its index: `arr(1)`. The outermost
+    block is the item itself, not a control.
+    """
+    names: set[str] = set()
+    blocks: list[list[str]] = []  # name, index suffix
+    for line in lines:
+        stripped = line.strip()
+        if BEGIN_RE.match(line):
+            blocks.append([stripped.split()[-1].casefold(), ""])
+        elif stripped == "End" and blocks:
+            name, index = blocks.pop()
+            if blocks:
+                names.add(name + index)
+        elif blocks:
+            key, _, value = (part.strip() for part in stripped.partition("="))
+            if key == "Index" and value != "-2147483648":
+                blocks[-1][1] = f"({value})"
+    return names
+
+
+def validate_breakpoints(
+    path: Path, text: str, *, warn_unknown: bool
+) -> list[Diagnostic]:
+    """Check web layout breakpoints. The IDE drops what it cannot read here
+    without a message, and the next save makes the loss permanent."""
+    lines = split_logical_lines(text)
+    openings = [
+        number for number, line in enumerate(lines) if line.strip() == "#tag Breakpoints"
+    ]
+    if not openings:
+        return []
+    diagnostics: list[Diagnostic] = []
+
+    def report(code: str, message: str, number: int, severity: str = "error") -> None:
+        diagnostics.append(
+            diagnostic(path, code, message, line=number + 1, severity=severity)
+        )
+
+    for number in openings[1:]:
+        report("XJB005", "second Breakpoints region; the IDE keeps only one", number)
+    controls = designer_control_names(lines[: openings[0]])
+    for opening in openings:
+        width_line: int | None = None
+        control: str | None = None
+        for number in range(opening + 1, len(lines)):
+            stripped = lines[number].strip()
+            if stripped == "#tag EndBreakpoints":
+                if width_line is not None:
+                    report("XJB005", "unclosed Begin Breakpoint", width_line)
+                break
+            if not stripped:
+                continue
+            begin = stripped[6:].strip() if stripped.startswith("Begin ") else ""
+            key, equals, _ = (part.strip() for part in stripped.partition("="))
+            if width_line is None and BREAKPOINT_WIDTH_RE.match(begin):
+                width_line = number
+            elif width_line is not None and control is None and begin and " " not in begin:
+                control = begin
+                if control.casefold() not in controls:
+                    report(
+                        "XJB102",
+                        f"breakpoint names {control}, which is not a control here; "
+                        "the IDE drops its overrides",
+                        number,
+                        "warning",
+                    )
+            elif stripped == "End" and control is not None:
+                control = None
+            elif stripped == "End" and width_line is not None:
+                width_line = None
+            elif control is not None and not begin and key and equals:
+                if warn_unknown and key.casefold() not in BREAKPOINT_PROPERTIES:
+                    report(
+                        "XJB103",
+                        f"a breakpoint cannot override {key}; Xojo 2026r4 drops it",
+                        number,
+                        "warning",
+                    )
+            elif width_line is not None and control is None and key == "Height" and equals:
+                pass
+            else:
+                report(
+                    "XJB005",
+                    f"unexpected line in Breakpoints: {stripped}; the IDE loses data here",
+                    number,
+                )
+                # One misread Begin would make every line after it an error too.
+                break
+    return diagnostics
+
+
 def validate_tagged_text(
     path: Path,
     document: TextDocument,
@@ -689,6 +790,9 @@ def validate_tagged_text(
         path, document.text, warn_unknown=warn_unknown
     )
     diagnostics.extend(validate_begin_blocks(path, document.text))
+    diagnostics.extend(
+        validate_breakpoints(path, document.text, warn_unknown=warn_unknown)
+    )
     if not any(item.severity == "error" for item in diagnostics):
         diagnostics.extend(validate_layout(path, document.text))
     outer = next((token for token in tokens if not token.closing and token.depth == 0), None)

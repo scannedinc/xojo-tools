@@ -118,6 +118,9 @@ class XojoLintTests(unittest.TestCase):
             "   Begin WebButton Button1\n"
             "      Left            =   20\n"
             "   End\n"
+            "   Begin WebButton Arr\n"
+            "      Index           =   1\n"
+            "   End\n"
             "End\n"
             "#tag EndWebPage\n"
             "\n"
@@ -147,6 +150,44 @@ class XojoLintTests(unittest.TestCase):
             path.write_text(text, encoding="utf-8")
             self.assertEqual(self.validate(path, warn_unknown=True), [])
             self.assertEqual(xojo_lint.main(["format", "--check", str(path)]), 0)
+
+    def test_breakpoints_that_the_ide_would_drop_are_reported(self) -> None:
+        def codes(*body: str, after: str = "", unknown: bool = False) -> list[str]:
+            text = (
+                "#tag WebPage\nBegin WebPage WebPage1\n"
+                "   Begin WebRectangle Rect1\n"
+                "      Index           =   -2147483648\n"
+                "      Begin WebButton Inner\n      End\n"
+                "   End\nEnd\n#tag EndWebPage\n\n#tag Breakpoints\n"
+                + "".join(f"\t{line}\n" for line in body)
+                + "#tag EndBreakpoints\n" + after
+            )
+            with tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / "WebPage1.xojo_code"
+                path.write_text(text, encoding="utf-8")
+                return [item.code for item in self.validate(path, warn_unknown=unknown)]
+
+        width = "Begin Breakpoint 500"
+        self.assertEqual(
+            codes(width, "Begin rect1", "Left = 1", "End", "Begin Inner", "End", "End"), []
+        )
+        self.assertEqual(codes(width, "End"), [])
+        # A class beside the name, a nested block, a line in no block.
+        self.assertEqual(codes(width, "Begin WebButton Inner", "End", "End"), ["XJB005"])
+        self.assertEqual(
+            codes(width, "Begin Rect1", "Begin Inner", "End", "End", "End"), ["XJB005"]
+        )
+        self.assertEqual(codes("Left = 1"), ["XJB005"])
+        self.assertEqual(codes(width), ["XJB005"])
+        self.assertEqual(
+            codes(width, "End", after="\n#tag Breakpoints\n#tag EndBreakpoints\n"),
+            ["XJB005"],
+        )
+        self.assertEqual(codes(width, "Begin Ghost", "End", "End"), ["XJB102"])
+        self.assertEqual(codes(width, "Begin WebPage1", "End", "End"), ["XJB102"])
+        caption = (width, "Begin Inner", "Caption = x", "End", "End")
+        self.assertEqual(codes(*caption), [])
+        self.assertEqual(codes(*caption, unknown=True), ["XJB103"])
 
     def test_a_project_saved_by_2026r3_1_is_known(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
