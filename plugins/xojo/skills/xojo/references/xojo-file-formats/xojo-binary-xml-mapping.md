@@ -178,7 +178,9 @@ Among the mapped block tags, `pWSe`, `pWPg`, and `iosv` belong to superseded gen
 | `Mult` | `Multithreaded` | `dbpt` | `DBPort` |
 | `auto` | `Autoconnect` | `dbto` | `DBTimeout` |
 | `dbPW` | `DBPassword` | `dbhs` | `DBHost` |
-| `dbUN` | `DBUserName` |  |  |
+| `dbUN` | `DBUserName` | `WBrk` | `WebBreakpoint` |
+| `WBrW` | `WebBreakpointWidth` | `WBrH` | `WebBreakpointHeight` |
+| `WBrC` | `WebBreakpointControl` |  |  |
 
 ## Contextual and non-bijective records
 

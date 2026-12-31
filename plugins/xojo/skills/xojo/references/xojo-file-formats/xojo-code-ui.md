@@ -27,6 +27,51 @@ Child controls are nested `Begin WebButton`, `Begin WebLabel`, and similar block
 
 Web containers use `#tag WebContainerControl` around `Begin WebContainer` and otherwise follow the same arrangement. The manifest kind is `WebContainer`.
 
+### Layout breakpoints
+
+Since Xojo 2026r4 a web page, dialog or container can hold layout breakpoints: maximum widths at which some of its controls take other property values. These are unrelated to debugger breakpoints, which are never stored in a source file. An item with layout breakpoints states them in a region of their own, after the designer's closing tag:
+
+```text
+#tag EndWebPage
+
+#tag Breakpoints
+	Begin Breakpoint 1024
+		Begin Button1
+			Left            =   380
+			LockLeft        =   False
+			LockRight       =   True
+		End
+	End
+	Begin Breakpoint 576
+		Height          =   700
+		Begin Label1
+			FontSize        =   24.0
+			TextColor       =   &cFF000000
+			Visible         =   False
+		End
+		Begin Arr(1)
+			Left            =   10
+		End
+	End
+#tag EndBreakpoints
+
+#tag WindowCode
+```
+
+One blank line stands before the region and one after it. An item without layout breakpoints has no region. Unlike the designer tree, the region indents with tabs.
+
+- `Begin Breakpoint <width>` opens one breakpoint. The width is in pixels, and the breakpoint applies at that width and below. A breakpoint that changes nothing is an empty block.
+- `Height`, when present, is the height the Layout Editor shows the breakpoint at. It precedes the control blocks and is not a control override.
+- `Begin <control>` holds the overrides of one control. It names the control only, with no class. An element of a control set is written with its index, as in `Arr(1)`. The blocks are flat: a control nested in another has its block beside its parent's.
+- The properties that can be overridden are `Left`, `Top`, `Width`, `Height`, `LockLeft`, `LockTop`, `LockRight`, `LockBottom`, `Visible`, `FontSize`, `Bold`, `Italic`, `Underline`, `TextAlignment` and `TextColor`. The Inspector offers the last six for labels and links only.
+- Breakpoints inherit from wide to narrow. A property a breakpoint does not state has the value of the next wider breakpoint that states it, or else the value in the designer tree.
+
+The IDE writes breakpoints from the widest to the narrowest, controls in the order of the designer tree with a parent before its children, and properties by name. It arranges a region this way when it loads a project, whether or not the item is opened in the Layout Editor, and the next save that rewrites the item's file states the result. Loading also joins all blocks of the same width, takes the last `Height` stated for a width, spells a control's or property's name in its declared case, and drops an override of any other property or of a control that does not exist. A control block left without overrides is dropped too, while its breakpoint stays. An override that repeats the inherited value is kept, and so is the spelling of a value. When several blocks of one width name the same control, their properties are joined and the last value of each property wins. XML and RbBF differ in this case: only the last group for that control is kept, whole.
+
+The `ViewBehavior` of a web page, dialog or container saved by Xojo 2026r4 also has a hidden `ViewProperty` named `_mBreakpoints`, whether or not the item has layout breakpoints. It is an ordinary framework entry and holds none of this data. A binary project also stores an empty `_mBreakpoints` property on each placed web container, dialog, `WebPagePanel`, `WebTabPanel` and `WebRectangle`; the text form does not state it.
+
+In XML and RbBF the breakpoints are records of the item's block; see [xojo-binary-project.md](xojo-binary-project.md#web-layout-breakpoints).
+
 ## Legacy Web styles
 
 Legacy Web projects store a style as a `WebStyle` manifest item and a `.xojo_code` file with this form:
@@ -88,7 +133,7 @@ The toolbar's own code does not go between the tags either. Event handlers, meth
 
 The file has no `Class` wrapper and no `ViewBehavior` region. In a class companion the member tags sit one tab deep inside the class region; here they are at the left margin. In XML and RbBF the same members are ordinary `HookInstance`, `Method` and `Property` children of the block, placed after `Compatibility` and before the property defaults.
 
-In XML the item is a `WebToolbar` block, and in RbBF a block tagged `xWTb`. Both hold far more than the text form states. The block is class-like: it carries `IsClass` `1`, `Superclass` `WebToolbar`, `ItemFlags` `1`, a `PropertyVal` default for each of the toolbar's own properties (`Position`, `FullWidth`, `Title`, `Indicator`, the lock and geometry properties and others), and a complete `ViewBehavior` of 24 `ViewProperty` entries. The text companion states none of that for an item whose defaults are the ones a new item holds, so a reader building the binary or XML form from text must supply the whole set. A default changed in the Inspector, such as `Title` or `Position`, is held only in the block's `PropertyVal`. Xojo 2026r3.1 does not state it in the text companion either, so it does not survive a save as text by that version. A property added to the item, whatever its scope, adds no entry to the block's `ViewBehavior`.
+In XML the item is a `WebToolbar` block, and in RbBF a block tagged `xWTb`. Both hold far more than the text form states. The block is class-like: it carries `IsClass` `1`, `Superclass` `WebToolbar`, `ItemFlags` `1`, a `PropertyVal` default for each of the toolbar's own properties (`Position`, `FullWidth`, `Title`, `Indicator`, the lock and geometry properties and others), and a complete `ViewBehavior` of 24 `ViewProperty` entries. The text companion states none of that for an item whose defaults are the ones a new item holds, so a reader building the binary or XML form from text must supply the whole set. A default changed in the Inspector, such as `Title` or `Position`, is held only in the block's `PropertyVal`. Xojo 2026r3.1 does not state it in the text companion either, so it does not survive a save as text by that version. Xojo 2026r4 still loses a changed `Title` this way. A property added to the item, whatever its scope, adds no entry to the block's `ViewBehavior`.
 
 The item is a class a page can place. An instance is written in the page's designer tree with the item's name as its `Begin` class, in the same way a container instance is:
 
@@ -255,3 +300,26 @@ Names may be namespace-qualified. The field is always present in the observed Wo
 ## Threads and notification centers
 
 Threads are not separate file formats. They are class items inheriting `Thread`, or placed nonvisual controls such as `Begin Thread` inside a designer. Notification centers likewise use a `Class` outer tag and inherit `MobileNotifications`; only the manifest kind is specialized.
+
+## Designer properties and controls added in Xojo 2026r4
+
+Xojo 2026r4 writes the following lines, which earlier versions do not. Save As adds them to an existing project, and so does a save of a layout that has been changed. The type, Inspector group and visibility are those of the `PDef` record in binary, where a reader building one from text must supply them.
+
+| Block | Line | Type | Group | Visible |
+| --- | --- | --- | --- | --- |
+| `WebPage`, `WebDialog` and `WebContainer` roots and placed instances, `WebPagePanel`, `WebTabPanel` | `BackgroundColor =   &c000000FF` | `ColorGroup` | `Behavior` | yes |
+| the same | `HasBackgroundColor=   False` | `Boolean` | `Behavior` | yes |
+| `DesktopRadioGroup` | `Compact         =   False` | `Boolean` | `Appearance` | yes |
+| `DesktopTextField` | `Multiline       =   False` | `Boolean` | `Appearance` | yes |
+| `iOSMobileTable` | `AllowExpandableRows=   False` | `Boolean` | `Behavior` | no |
+| `iOSMobileTable` | `RowSelectionType=   0` | `iOSMobileTable.RowSelectionTypes` | `Behavior` | no |
+
+- A web `BackgroundColor` holds a color literal or the bare name of a color group. The root and the panel classes also gain a `ViewProperty` for each of the two properties, with the defaults shown.
+- `RowSelectionType` is `0` for single and `1` for multiple selection.
+- A `DesktopDateTimePicker` accepts a further `DisplayMode`, `3`, and the `ViewBehavior` of a subclass lists it as `"3 - CalendarDatePicker"`.
+
+Three controls are new to Android layouts, and one to iOS layouts:
+
+- `Begin MobileTable` is the Android table. It is a different class from the iOS `iOSMobileTable`: it has no `AutoLayout`, `ControlCount`, `Format`, `_ClosingFired` or `_OpeningCompleted` line. Its own properties are `AllowExpandableRows`, `AllowRefresh`, `AllowSearch`, `BackgroundColor`, `EditingEnabled`, `EstimatedRowHeight`, `InitialValue`, `RowSelectionType`, `SectionBackgroundColor`, `SectionCount`, `SectionTextColor`, `SelectedRowColor` and `TintColor`. `RowSelectionType` is declared as `MobileTable.RowSelectionTypes`, and the visible ones belong to the Inspector group `Mobile Table`. The `ViewBehavior` of a subclass gives `RowSelectionType` an empty default, so an instance of the subclass can state `RowSelectionType=   ""`.
+- `Begin MobileSearchField` exists in iOS layouts too. On Android its own properties are `HasScopeBar`, `Hint`, `InitialScopeTitles`, `SelectedScopeIndex`, `SelectedScopeTitle` and `Text`, in the group `Search Field`, and `TintColor`. The iOS form declares them in the group `Behavior`, hidden, so the metadata of a `PDef` depends on the project type as well as the class.
+- `Begin MobilePrinterPicker` on Android and `Begin MobileDocumentScanner` on iOS are non-visual controls. Each states `Left`, `LockedInPosition`, `PanelIndex`, `Parent`, `Scope` and `Top` only.

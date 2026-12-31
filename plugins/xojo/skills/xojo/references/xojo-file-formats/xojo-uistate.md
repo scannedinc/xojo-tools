@@ -53,7 +53,7 @@ big-endian uint32 matching group ID
 
 The payload length spans the group ID and nested records, but excludes the 12-byte `EndGInt ` plus matching-ID terminator. Thus, after reading the length at offset 8, the terminator tag begins at `12 + payload_length`, and the next record begins 12 bytes after that. Groups nest. Validate the declared boundary and matching ID instead of searching blindly for terminator bytes inside strings.
 
-Observed group tags include `SwStGrup`, `SEdsGrup`, `SEdrGrup`, `WrnPGrup`, `brkGGrup`, `bkGPGrup`, and, in legacy files, `WnStGrup` and `OTabGrup`. Treat all tags as extensible.
+Observed group tags include `WLPvGrup`, `SwStGrup`, `SEdsGrup`, `SEdrGrup`, `WrnPGrup`, `brkGGrup`, `bkGPGrup`, and, in legacy files, `WnStGrup` and `OTabGrup`. Treat all tags as extensible.
 
 ## Project item and editor references
 
@@ -63,7 +63,7 @@ An observed `Edpt` does not always name a project item. In a binary project, the
 
 ## Record order
 
-In observed files from 2013 and later IDE versions, the top-level records appear in this order, each optional except `SwSt`: `WrnP`, `iDDv`, `iArc` or `MoMk`, bookmark and breakpoint groups, then `SwSt`, except that a file from a 2015 IDE version can place `WrnP` after `SwSt`. A reader must accept either position. Files from earlier versions hold `WnSt` instead of `SwSt`, followed by `WrnP` when present; see [Legacy window state](#legacy-window-state).
+In observed files from 2013 and later IDE versions, the top-level records appear in this order, each optional except `SwSt`: `WrnP`, `iDDv`, `iArc` or `MoMk`, bookmark and breakpoint groups, then `SwSt`, except that a file from a 2015 IDE version can place `WrnP` after `SwSt`. A reader must accept either position. Files from earlier versions hold `WnSt` instead of `SwSt`, followed by `WrnP` when present; see [Legacy window state](#legacy-window-state). A `WLPv` group, described under [Web layout preview](#web-layout-preview), also precedes `SwSt`.
 
 ## Editor state
 
@@ -135,7 +135,7 @@ A current IDE that opens a project whose UI state is `WnSt` does not carry that 
 
 ## Breakpoints
 
-The breakpoint group is:
+This section describes debugger breakpoints. The breakpoint group is:
 
 ```text
 brkGGrup
@@ -150,6 +150,20 @@ EndGInt
 Established `unTY` values are `Event Handler`, `Method`, and `Computed Property`. `unID` carries signatures such as `Sub Pressed()`, `Sub Untitled()`, and `Get As Integer`. `name` is the placed-control or computed-property name when that context is needed and is empty for an ordinary method or class event handler. `lnNM` is one-based within the source unit. IDE scripts do not support breakpoints. The current IDE has no conditional-breakpoint feature, so there is no conditional variant to serialize.
 
 In observed binary projects from 2011 and 2012 IDE versions, breakpoints are stored in the source instead, and the UI state has no breakpoint groups. Each breakpoint is an `srbp` (`SourceLineBreakpoint`) `Int ` record inside a member's `sorc` group, placed directly after the `srcl` line it marks and holding that line's zero-based index among the group's `srcl` records. Observed saves by a current IDE discard `srbp` and create no `brkG` or `bkGP` group from it. The IDE version that moved breakpoints into the UI state is not established.
+
+## Web layout preview
+
+Xojo 2026r4 records the size the Layout Editor shows a web item at. The group is observed for items that have [layout breakpoints](xojo-code-ui.md#layout-breakpoints):
+
+```text
+WLPvGrup
+  PtIDInt   project item ID
+  itWdInt   width shown
+  itHtInt   height shown
+EndGInt
+```
+
+The width is the breakpoint's while a breakpoint's layout is shown, and the item's own `Width` while the default layout is shown. The group is also written to the `pUIs` block of a binary project. The `UIState` block of an XML project omits it. Its position relative to records other than `SwSt`, which it precedes, is not established. The breakpoints themselves are project data and are not stored here.
 
 ## Bookmarks
 

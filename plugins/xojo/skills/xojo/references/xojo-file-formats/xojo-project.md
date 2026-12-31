@@ -504,12 +504,14 @@ The files the mode keeps beside the manifest are described in [agentic-mode.md](
 | Bundle Identifier | `OSXBundleID` | string |
 | Supports Dark Mode | `DarkMode` | omitted when off |
 | Build For Play Store | `BuildForPlayStore` | `True`/`False` |
-| Minimum SDK Version | `MinSdkVersion` | integer, ships `28` |
-| Target SDK Version | `TargetSdkVersion` | integer, ships `36` |
+| Minimum SDK Version | `MinSdkVersion` | integer, ships `29`; see below |
+| Target SDK Version | `TargetSdkVersion` | integer, ships `37`; see below |
 | Project Dependencies | `ProjectDependencies` | string |
 | Manifest Permissions | `ManifestPermissions` | string |
 | Manifest Globals | `ManifestGlobals` | string |
 | Manifest Metadata | `ManifestMetadata` | string |
+
+The SDK defaults belong to the IDE release: Xojo 2026r2.1 ships `28` and `36`, and Xojo 2026r3 and later ship `29` and `37`. The two values are also lower bounds. When Xojo 2026r4 saves a project that states a lower number, it writes `29` or `37` instead, and it keeps a higher one. Each key is raised on its own.
 
 `MobileThemeColorName=green` and the three `MobileTheme*Color` keys have no control in Build Settings.
 

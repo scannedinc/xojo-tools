@@ -46,6 +46,8 @@ These suffixes belong to the root class metadata, not to its instance name. XML 
 
 ## Object tree and controls
 
+Xojo 2026r4 adds a `Compact` line to `DesktopRadioGroup` and a `Multiline` line to `DesktopTextField`; see [xojo-code-ui.md](xojo-code-ui.md#designer-properties-and-controls-added-in-xojo-2026r4).
+
 Nested `Begin <class> <name>` blocks describe the root and placed controls. Their physical nesting is meaningful, and some controls also carry a `Parent` field naming the container. `InitialParent` is an independent Inspector property: do not synthesize it merely because a block is nested, because IDE-written XML and RbBF can omit it while the text tree remains nested. Examples include buttons, labels, text controls, canvases, list boxes, page panels, tab panels, separators, scroll bars, timers, sockets, threads, toolbars, custom subclasses, and many framework controls. The block grammar is open-ended: use the class name and fields emitted by the target Xojo version rather than a fixed control whitelist.
 
 Common geometry fields are `Left`, `Top`, `Width`, `Height`, `LockLeft`, `LockTop`, `LockRight`, and `LockBottom`. Common identity/state fields include `Name`, `Index`, `Scope`, `TabIndex`, `TabStop`, `Visible`, `Enabled`, and `InitialParent`. Class-specific properties follow in the same block.

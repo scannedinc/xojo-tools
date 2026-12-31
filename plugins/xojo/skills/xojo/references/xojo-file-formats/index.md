@@ -30,7 +30,7 @@ Use the narrowest relevant file:
 | Compiled icon resources | `.xojo_resources` | [xojo-resources.md](xojo-resources.md) |
 | IDE UI state, editor tabs, breakpoints, bookmarks, warning preferences, and transient editor state | `.xojo_uistate` | [xojo-uistate.md](xojo-uistate.md) |
 | IDE scripts | `.xojo_script` | [xojo-script.md](xojo-script.md) |
-| Agentic Mode setting, agent instruction files and the run request protocol | `AGENTS.md`, `XOJO-CODING.md`, `XojoRunProject.txt`, `XojoCompileErrors.txt` | [agentic-mode.md](agentic-mode.md) |
+| Agentic Mode setting, agent instruction files, the agent server and the run request protocol | `AGENTS.md`, `XOJO-CODING.md`, `XOJO-AGENT-SERVER.md`, `XOJO-SOURCE-FORMAT.md`, `XojoAgentServer.json`, `XojoCompileErrors.json`, `XojoStack.json`, `XojoRunProject.txt`, `XojoCompileErrors.txt` | [agentic-mode.md](agentic-mode.md) |
 
 ## Safety rules for generators and editors
 

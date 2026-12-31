@@ -82,6 +82,7 @@ Rpsc records
 CBhv records
 Ctrl, Dseg, segB, and segC records
 Bind records
+WBrk records
 toolbar item records
 ```
 
@@ -114,6 +115,7 @@ Several nested groups have fixed record order. The orders below are established;
 | report `Ctrl` | `Rpsc`, `ccls`, `PDef` records, `CBix`, `iLck` |
 | `HLCn` | `Cni1`, `Ci1a`, `Cni2`, `Ci2a`, `CnLk`, `CnMP`, `CnPr`, `CnRo`, `CnPv`, `HCnm`, `HCla` |
 | `Bind` | `BnSr`, `BnDs`, `type`, `desc`, optional `BbSd` |
+| `WBrk` | `WBrW`, optional `WBrH`, or `WBrW`, `WBrC`, `PDef` records; see [Web layout breakpoints](#web-layout-breakpoints) |
 | `MItm` | `spmu`, `name`, `text`, `indx`, `scut`, optional `MiSK`, `MiMk`, `MiAM`, `Mopt`, `MiAK`, and `Icon`, then `maEn`, `Enco`, `mVis` (2013.04 and later), `flag`, optional `Name`, `Supr`, and child `MItm` groups |
 | `ImgS` | `comM`, `deVi`, `itHt`, `orie`, `plFM`, `resZ`, `itWd`, `itHd`, `itwD` |
 | `fTyp` | `name`, `MacC`, `type`, `defn`, `flag`, `kUTI`, `Name` (see below), then `cnfT`, `dscR`, `mimT` and `imPo` (all four 2018.02 and later), then `FTRk` and `FTpt` (2021.021 and later), then an optional `Icon`, which can be an empty group |
@@ -312,6 +314,38 @@ A `VwPr` group is always a direct child of `VwBh`, and it stores a field only wh
 **Views written from a live layout.** Observed: a project's UI state selects one editor, the `SEdr` group whose `SEId` equals the enclosing `SEds` group's `StST`. When the project is loaded, the view whose block ID that group's `Edpt` holds is opened into a live layout, whether the selected editor shows the layout or one of the view's code editors. In an iOS project, the screen that an iOS layout's `Content` property names is opened this way as well. `Edpt` is compared with block IDs as a raw 32-bit pattern, so a block ID with the high bit set matches an `Edpt` that a signed reading shows as negative; see [xojo-uistate.md](xojo-uistate.md#project-item-and-editor-references). A selected editor that has no `Edpt`, or whose `Edpt` names no block, opens no view this way, and a legacy `WnSt` UI state selects no editor. When the project is then written as binary, the placed controls of each view opened this way are rebuilt from their classes' current definitions. Each control carries the properties its class currently defines, with that class's type and visibility and, on a desktop window or container, that class's Inspector group; a control on a web page can keep the Inspector group stored with each definition. `Scope` is declared `Enum` in group `ID` whatever the file stated, and a control that stored no `Scope` gains one. A declared property that the file lacked is added with a value of its declared type, such as `0` for an `Integer` or, depending on the property, `True` or `False` for a `Boolean`, and whether that value is the class's default cannot be told from the file. Definitions the class no longer has, such as `DataField` on a text field, `BalloonHelp` or `MenuValue`, are dropped. `InitialParent`, and `TabPanelIndex` on a control without a position such as a timer or a thread, are instead carried as stored whether or not the class declares them: each is kept exactly when it was stored and is never added, with its stored type, visibility and Inspector group, and one stored without a group record takes the class's group, or an empty group when the class does not declare the property. A control whose class is provided by a plugin is rebuilt in the same way when the plugin is available to the writing IDE. A control whose class the writing IDE cannot resolve, such as one provided by a plugin that is not available, is reduced to a placeholder; see [xojo-window.md](xojo-window.md#controls-whose-class-cannot-be-resolved).
 
 Observed: every other view is written from its stored records, with only the changes applied to every view. Renamed properties take their current names, as when `HelpTag` becomes `Tooltip`, and definitions that lack a type or an Inspector group are completed as described above. A property that a control's class declares and the control lacks can receive a new definition: a timer stored with the older `Mode` gains `Enabled` holding `True` whatever its mode, an added `TabIndex` holds the control's position in the view's tab order, a value the class leaves unset, such as an added `Type` on a thread, is stored empty, and a visual control completed from the earliest layout can gain a `Boolean` `Transparent` in an empty group. A stored definition can take the type its class now declares, with its `PrGp`, `Enco` and `PVal` primitive following, as when a label's `DataField` declared `String` becomes type `DataField`. A control without a position of its own, such as a timer or a thread, loses any stored `Left`, `Top`, `Width` and `Height`, and its other geometry and tab-order definitions as described in [xojo-window.md](xojo-window.md#object-tree-and-controls); a line loses its `Left`, `Top`, `Width` and `Height` likewise and keeps its endpoints `X1`, `Y1`, `X2` and `Y2`. Apart from these, the controls keep definitions that their class no longer has and the `Scope` shape an earlier writer stored, and a control that stored no `Scope` does not gain one. A control whose class is provided by a plugin receives these changes from that class's definitions when the plugin is available to the writing IDE. One IDE-written project can therefore hold views in both states, and a reader must accept both.
+
+### Web layout breakpoints
+
+A web page, dialog or container saved by Xojo 2026r4 or later stores its [layout breakpoints](xojo-code-ui.md#layout-breakpoints) as `WBrk` groups after its controls. Each breakpoint is a run of sibling groups with the same width: one for the breakpoint itself, then one for each control it changes.
+
+```text
+WBrkGrup
+  WBrWInt   breakpoint width
+  WBrHInt   height shown in the Layout Editor (optional)
+EndGInt
+WBrkGrup
+  WBrWInt   breakpoint width
+  WBrCStrn  control name, with an index for an element of a control set
+  PDefGrup  one per overridden property
+EndGInt
+```
+
+A `PDef` here is always of type `String`, whatever the property: `type` is `String`, `PrGp` is empty, `visi` is `1`, `Enco` is `134217984`, and `PVal` is a `Strn` holding the value exactly as tagged text spells it, such as `380`, `False`, `24.0` or `&cFF000000`. A reader must not take the type from the property's own Inspector schema. XML writes the same groups in the same order:
+
+```xml
+<WebBreakpoint>
+ <WebBreakpointWidth>576</WebBreakpointWidth>
+</WebBreakpoint>
+<WebBreakpoint>
+ <WebBreakpointWidth>576</WebBreakpointWidth>
+ <WebBreakpointControl>Button1</WebBreakpointControl>
+ <PropertyVal Name="Left">245</PropertyVal>
+ <PropertyVal Name="Top">181</PropertyVal>
+</WebBreakpoint>
+```
+
+`WebBreakpointHeight` is the XML element for `WBrH`. The groups run from the widest breakpoint to the narrowest, as the blocks of the text form do. A reader that finds several groups for one control at one width uses the last of them only; for groups that name no control, it uses the last `WBrH` stated.
 
 ### Concrete round-trip example
 

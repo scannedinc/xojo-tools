@@ -27,6 +27,8 @@ Where a tag appears here but has no XML element, the absence should not be read 
 
 The set of tags is open. Newer writers emit records that older ones do not, and a reader that treats an unrecognized tag as a fatal error will reject files that are otherwise well formed.
 
+The name given for `WLPv` is descriptive, because no XML element or other published name for it is known. Its layout is in [xojo-uistate.md](xojo-uistate.md#web-layout-preview).
+
 Four records are named but carry no independently established payload semantics: `Meta` (`MetaData`), an empty byte string inside a database-connection block, and `tbs ` (`ToolbarStyle`), `tims` (`ToolItemAllowMulticolorSymbol`) and `tis ` (`ToolItemSymbol`) inside a `pTbr` or `pDTb` toolbar block, the first two integers and the third an empty byte string. Their names come from the XML elements they correspond to; their payloads occur only at empty or zero values, so nothing further about them can be inferred from the payload alone. Note that two of these tags are four characters wide only because of a trailing space, which is significant.
 
 | Tag | Name | XML element |
@@ -124,6 +126,11 @@ Four records are named but carry no independently established payload semantics:
 | `Vsbl` | Visible | `Visible` |
 | `VwBh` | ViewBehavior | `ViewBehavior` |
 | `VwPr` | ViewProperty | `ViewProperty` |
+| `WBrC` | WebBreakpointControl | `WebBreakpointControl` |
+| `WBrH` | WebBreakpointHeight | `WebBreakpointHeight` |
+| `WBrW` | WebBreakpointWidth | `WebBreakpointWidth` |
+| `WBrk` | WebBreakpoint | `WebBreakpoint` |
+| `WLPv` | WebLayoutPreview | — |
 | `Wbsr` | WebUseIntegratedBrowser | — *Not emitted* |
 | `WcmN` | BuildWinCompanyName | `BuildWinCompanyName` |
 | `WiNm` | BuildWinInternalName | `BuildWinInternalName` |
