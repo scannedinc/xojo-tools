@@ -146,7 +146,7 @@ A successful response is `{"ok":true,"message":...}`, with a `result` when the c
 
 ### `XojoCompileErrors.json`
 
-`CompileProject` always writes this file once the compile has finished, so a clean project gives one with two zero counts. In Agentic Mode the IDE also writes it when Analyze Project is run through IDE Communicator with `DoCommand("CheckProjectErrors")`; with the mode off, that command writes no file. `RunProject` and the file-based run request write it only when the compile fails. An old file looks like a new one, so a client deletes it before each request.
+`CompileProject` always writes this file once the compile has finished, so a clean project gives one with two zero counts. In Agentic Mode the IDE also writes it when Analyze Project is run through IDE Communicator with `DoCommand("CheckProjectErrors")`; with the mode off, that command writes no file. `RunProject` and the file-based run request write it only when the compile fails. An old file looks like a new one, so a client deletes it before each request. The project's [warning preferences](xojo-uistate.md#warning-preferences) decide which kinds of warning Analyze Project reports.
 
 ```json
 {

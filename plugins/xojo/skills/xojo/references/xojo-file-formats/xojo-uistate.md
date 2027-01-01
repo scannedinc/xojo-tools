@@ -183,17 +183,42 @@ Bookmarks are established for methods, computed-property accessors, class event 
 
 ## Warning preferences
 
-`WrnP` (`WarningPreferences`) is an optional group holding the project's warning settings as alternating `name` and `data` `Int ` records, one pair per setting:
+`WrnP` (`WarningPreferences`) is an optional group holding the project's choices in the IDE's Project > Analysis Warnings dialog, which decide what Analyze Project reports. It stores them as alternating `name` and `data` `Int ` records, one pair per warning:
 
 ```text
 WrnPGrup
   nameInt   warning code
-  dataInt   0 or 1
+  dataInt   1 = reported, 0 = not reported
   ...       further name/data pairs
 EndGInt
 ```
 
-In XML the pairs are `ItemName` and `ItemData` children of `WarningPreferences` inside the `UIState` block; the `Int ` typing of `name` and `data` in this context is listed in [xojo-binary-xml-mapping.md](xojo-binary-xml-mapping.md). In observed groups a code occurs at most once, `data` is 0 or 1, the codes are -2, 1 through 14, and 16, and codes 5, 6 and 7 are always present. Pairs need not be sorted by code, and observed saves by a current IDE keep the stored set and order. The meanings of individual codes and of the two `data` values are opaque.
+In XML the pairs are `ItemName` and `ItemData` children of `WarningPreferences` inside the `UIState` block; the `Int ` typing of `name` and `data` in this context is listed in [xojo-binary-xml-mapping.md](xojo-binary-xml-mapping.md). A code occurs at most once in a group. Pairs need not be sorted by code, and an IDE that loads a group keeps its set and order.
+
+The codes correspond to the dialog's rows as follows. `Item1` and `Item2` are the dialog's own placeholders for the names a reported warning fills in. The default is the state in Xojo 2026r4 of a project that has no `WrnP` group.
+
+| Code | Warning | Default |
+| --- | --- | --- |
+| 1 | Item1 is deprecated | on |
+| 2 | Item1 is deprecated.  You should use Item2 instead | off |
+| 3 | Old-style constructor methods are no longer supported.  You should use "Constructor" instead | on |
+| 4 | Unknown pragma name | on |
+| 5 | Converting from Item1 to Item2 causes a possible loss of precision, which can lead to unexpected results | off |
+| 6 | Converting from Item1 to Item2 causes the sign information to be lost, which can lead to unexpected results | off |
+| 7 | Performing a Item1 comparison on floating-point values can yield unexpected results due to their inexact binary representation. | off |
+| 8 | Custom warning string (the text of a `#Pragma Warning`) | on |
+| 9 | Item1 is an unused local variable | on |
+| 10 | Item1 is an unused method parameter | on |
+| 11 | Item1 is an unused event parameter | on |
+| 12 | This property shadows one already defined by Item1 | on |
+| 13 | This constant shadows one already defined by Item1 | on |
+| 14 | Before 2014r3, this would have referred to the Item1, but now it refers to the Item2. | off |
+| 16 | Show API 2 Desktop control deprecations | off |
+| -2 | none; accompanies code 2 | off |
+
+Code -2 has no row of its own. Toggling the row for code 2 inverts both values, so the two normally agree. Code 2 alone decides whether that row is checked and whether the warning is reported; the purpose of -2 is otherwise opaque. Code 15 is unassigned.
+
+A missing group and a missing code mean different things. Without a `WrnP` group, every warning has its default. Within a group, a code that is absent is on, whatever its default, except that 16 is off. A writer that emits a group must therefore state 0 for each warning that is to stay off: a group that lists only code 2 also turns on 5, 6, 7 and 14. A group that states the defaults holds codes 2, 5, 6, 7, 14, 16 and -2, all 0.
 
 ## Source-control policy
 
