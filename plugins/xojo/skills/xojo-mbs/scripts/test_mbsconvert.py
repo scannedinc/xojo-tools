@@ -264,7 +264,7 @@ class ClassPageTests(unittest.TestCase):
     def test_superclass_and_subclasses(self):
         self.assertEqual(self.page.superclass, "ABRecordMBS")
         self.assertEqual(self.page.superclass_href, "class-abrecordmbs")
-        self.assertEqual(self.page.subclasses, [("class ABGroupMBS", "class-abgroupmbs")])
+        self.assertEqual(self.page.subclasses, [("class ABGroupMBS", "class-abgroupmbs", 0)])
 
     def test_item_and_replacement(self):
         self.assertEqual(self.page.item.kind, "class")
@@ -457,6 +457,57 @@ class RendererTests(unittest.TestCase):
         )
         self.assertEqual(mc.first_sentence("Returns the count, i.e. The number of items. More."), "Returns the count, i.e. The number of items.")
         self.assertEqual(mc.first_sentence("Sizes, dates etc. Also more."), "Sizes, dates etc.")
+
+
+class LayoutTests(unittest.TestCase):
+    """Layouts that an audit against the whole archive found."""
+
+    TABLE = (
+        "<table><tr><th>Constant</th><th>Value</th><th>Description</th></tr>"
+        "<tr class=M><td>kAccent2, </td><td> 26</td><td></td></tr>"
+        "<tr class=M><td></td><td>DES1 1</td><td>DES1</td></tr></table>"
+    )
+
+    def test_constant_names_with_a_comma_or_in_the_value_cell(self):
+        rows = mc.parse_const_table(mc.parse_html(self.TABLE).find("table"))
+        self.assertEqual([(r.name, r.value) for r in rows], [("kAccent2", "26"), ("DES1", "1")])
+
+    def test_constants_know_the_heading_above_their_table(self):
+        html = f"<body><h3>FooMBS constants</h3><h3>Styles</h3>{self.TABLE}<h3>Constants</h3>{self.TABLE}</body>"
+        rows = mc.parse_const_page("class-foombs-const", mc.parse_html(html))
+        self.assertEqual([r.group for r in rows], ["Styles", "Styles", "", ""])
+
+    def test_subclass_of_an_abstract_class_is_abstract(self):
+        for sentence in ("This is an abstract class.", "This is a subclass of an abstract class."):
+            self.assertRegex(sentence, mc.ABSTRACT)
+
+    def test_nested_subclasses_keep_their_depth(self):
+        html = "<ul><li><a href='class-a.html'>A</a><ul><li><a href='class-b.html'>B</a></li></ul></li></ul>"
+        links = mc.link_list(mc.parse_html(html).find("ul"))
+        self.assertEqual(links, [("A", "class-a", 0), ("B", "class-b", 1)])
+
+    def test_plugin_faq_list_outside_any_list(self):
+        html = "<body><h3>The plugin X:</h3><li>FAQ <ul><li><a href='faq-a.html'>A?</a></li></ul></li></body>"
+        page = mc.parse_plugin_page("plugins-x", mc.parse_html(html))
+        self.assertEqual([label for label, _ in page.sections], ["FAQ"])
+
+    def test_topic_release_notes(self):
+        html = "<body><h3>T</h3><p>About.</p><ul><li>Classes</li></ul><h4>Release notes</h4><ul><li>Version 1</li></ul></body>"
+        page = mc.parse_topic_page("topic-t", mc.parse_html(html))
+        self.assertEqual([label for label, _ in page.sections], ["Release notes"])
+        self.assertEqual(mc.text_of(page.description_nodes), "About.")
+
+    def test_example_notes_are_kept(self):
+        html = '<body><div class="RB_Code">Class A</div><div class="RB_Note">Note "N"<div class="RB_Comment">Text</div></div></body>'
+        page = mc.parse_example_page("example-a", mc.parse_html(html))
+        self.assertEqual(page.code, ["Class A", 'Note "N"Text'])
+
+    def test_a_stale_anchor_lands_on_the_only_member_or_the_page(self):
+        resolver = mc.Resolver({"class-a": "classes/a.md"}, {"t-a-method": "class-a", "a-one": "class-a"})
+        resolver.anchors = {"a-one": ["o1"], "t-a-method": ["m1", "m2"]}
+        self.assertEqual(resolver.target("a-one.html#5", "classes"), "a.members.md#a-one-o1")
+        self.assertEqual(resolver.target("t-a-method.html#9", "classes"), "a.members.md")
+        self.assertEqual(resolver.target("t-a-method.html#m2", "classes"), "a.members.md#t-a-method-m2")
 
 
 if __name__ == "__main__":

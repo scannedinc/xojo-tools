@@ -72,8 +72,9 @@ Column values:
 - `topic` is the documentation's own grouping, such as `DynaPDF`, `CURL`, or `Cocoa Controls`. `plugin` is the plugin file that provides the item, such as `MBS MacCocoa Plugin`.
 - `since` is the plugin version that added the item, for example `15.0`.
 - `platforms` is a string of letters: `M` macOS, `W` Windows, `L` Linux, `I` iOS. `targets` is the documentation's own wording: `All`, `Desktop only`, `Desktop, Console & Web`, `Desktop & iOS`, `iOS only`, and a few more.
-- `flags` is a comma-separated list. On classes: `deprecated`, `abstract`, `console-unsafe` (the documentation lists the class as not console safe), `extension` (a Xojo class that MBS adds members to, such as `FolderItem`). On members: `deprecated`, `private`, `read-only`, `shared`, `extension`.
-- `replacement` holds the replacement named by the deprecation notice, as text.
+- `flags` is a comma-separated list. On classes: `deprecated`, `abstract` (the documentation says you cannot create an instance with `New`), `console-unsafe` (the documentation lists the class as not console safe), `extension` (a Xojo class that MBS adds members to, such as `FolderItem`). On members: `deprecated`, `private`, `read-only`, `shared`, `extension`.
+- `replacement` holds the replacement named by the deprecation notice, as text. Where the notice says only "the non ANSI function", it names that function.
+- `summary` is the first sentence of the description. For a constant without one, it is the heading above its group, such as `Flash Modes`.
 - `source` is the original page and anchor, which is also how to cite the public site (see below).
 
 Three smaller indexes give the segmentation: `topics.tsv` (`name  classes  functions  path  source  summary`), `plugins.tsv` (`name  platforms  parts  path  source`), and `faq.tsv` (`question  section  path  source`). `examples.tsv` (`name  plugins  modified  path  source`) lists the shipped example projects.
@@ -92,6 +93,8 @@ Everything a class offers, or only its events:
 grep -i '^DynaPDFMBS\.' references/documentation/members.tsv
 awk -F'\t' '$1 ~ /^CURLSMBS\./ && $2=="event"' references/documentation/members.tsv
 ```
+
+A class also has the members of its superclasses, and each member is indexed only under the class that declares it. When a member seems to be missing, look up the `superclass` column of `classes.tsv` and search there, up the whole chain.
 
 Which classes have a given member (`awk`, because the stock macOS `grep` has no `-P`):
 

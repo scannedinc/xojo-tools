@@ -71,6 +71,7 @@ ZIP_NAME = re.compile(r"^MBS-Xojo-Plugins-docs(\d+)\.zip$")
 ZIP_LINK = re.compile(r'href="(MBS-Xojo-Plugins-docs(\d+)\.zip)"')
 # The element, not the word: a member named undoMenuItemTitle must not match.
 ITEM_TITLE = re.compile(rb'class="?ItemTitle')
+ITEM_ANCHOR = re.compile(rb'class="?ItemTitle"?>(?:(?!</p>).)*?<a name="?([^"> ]+)', re.I | re.S)
 SCRIPT_DIR = Path(__file__).resolve().parent
 SKILL_DIR = SCRIPT_DIR.parent
 DEFAULT_ASSETS = SKILL_DIR / "assets" / "monkeybreadsoftware.de"
@@ -607,6 +608,7 @@ class Build:
 
     def scan(self) -> None:
         bases = sorted(self.archive.pages)
+        anchors: dict[str, list[str]] = {}
         with Progress("Reading", len(bases)) as bar:
             for index, base in enumerate(bases, 1):
                 kind = classify(base)
@@ -639,7 +641,9 @@ class Build:
                         self.examples.append(base)
                         self.pages[base] = f"examples/{base.split('-', 1)[1]}.md"
                 elif kind == "member":
-                    owner = owner_of(self.archive.read(base))
+                    data = self.archive.read(base)
+                    anchors[base] = [a.decode("ascii", "replace") for a in ITEM_ANCHOR.findall(data)]
+                    owner = owner_of(data)
                     if owner:
                         self.owners[base] = owner
                         self.member_pages.setdefault(owner, []).append(base)
@@ -656,6 +660,7 @@ class Build:
             items = parse_blocks(base, parse_html(self.archive.text(base)))
             if items:
                 self.blocks[base] = items
+                anchors[base] = [item.anchor for item in items if item.anchor]
             else:
                 self.pages.pop(base, None)
                 self.empty_pages += 1
@@ -676,6 +681,7 @@ class Build:
                     break
         resolver = Resolver(self.pages, self.owners, part_owner)
         resolver.site_url = SITE_URL
+        resolver.anchors = anchors
         # A delegate linked as delegate-<class>-<name>.html has its block on
         # a <topic>-<class>-<name>.html page; alias the link to that block.
         for base, page in self.classes.items():
@@ -822,6 +828,7 @@ class Build:
         member_lines += [f"# {page.name} members", "", f"[← back to {page.name}]({relative(out, from_dir)})", ""]
         current_kind = None
         current_group = None
+        names = {item.name.lower() for _, item in ordered}
         for (member_page, anchor), item in ordered:
             item.header.inherit(page.item.header)
             kind, extra = normalize_kind(item.kind)
@@ -845,6 +852,12 @@ class Build:
             anchor_id = member_anchor(member_page, anchor)
             qualified = f"{page.name}.{item.name}"
             signature = strip_name(squash(renderer.inline(item.title_nodes, from_dir, plain=True)), item.name)
+            if kind == "constant":
+                signature = re.sub(r"^=\s*", "= ", signature)
+            if item.replacement == "the non ANSI function":
+                current = re.sub("ansi", "", item.name, flags=re.I)
+                if current.lower() in names:
+                    item.replacement = current
             linked = strip_name(squash(renderer.inline(item.title_nodes, from_dir)), item.name)
             aliases = seen_consts.get(item.name.lower(), []) if kind == "constant" else []
             member_lines += [
@@ -882,10 +895,11 @@ class Build:
                 row, const_source = consts[name]
                 anchor_id = f"const-{name}"
                 description = " ".join(renderer.paragraph_lines(row.description_nodes, from_dir))
-                member_lines += [f'<a id="{anchor_id}"></a>', "", f"**{row.name}** = {row.value}", ""]
+                heading = f" · {row.group}" if row.group else ""
+                member_lines += [f'<a id="{anchor_id}"></a>', "", f"**{row.name}** = {row.value}{heading}", ""]
                 if description:
                     member_lines += [description, ""]
-                summary = first_sentence(text_of(row.description_nodes))
+                summary = first_sentence(text_of(row.description_nodes)) or row.group
                 qualified = f"{page.name}.{row.name}"
                 self.member_rows.append(
                     (
@@ -934,9 +948,9 @@ class Build:
         for heading, links in (("Sub classes", page.subclasses), ("Interfaces", page.interfaces)):
             if links:
                 lines += ["", f"## {heading}", ""]
-                for name, href in links:
+                for name, href, depth in links:
                     target = renderer.resolver.target(href, from_dir)
-                    lines.append(f"- [{name}]({target})" if target else f"- {name}")
+                    lines.append("  " * depth + (f"- [{name}]({target})" if target else f"- {name}"))
                 lines.append("")
         for heading, ul in page.sections:
             lines += ["", f"## {heading}", ""]
@@ -1090,6 +1104,8 @@ class Build:
                 for name, path, summary in sorted(globals_, key=lambda r: r[0].lower()):
                     lines.append(f"- [{name}]({relative(path, from_dir)})" + (f": {summary}" if summary else ""))
                 lines.append("")
+            for heading, ul in topic.sections:
+                lines += ["", f"## {heading}", "", *renderer.list_lines(ul, from_dir), ""]
             lines = frontmatter([
                 ("name", topic.name), ("kind", "topic"), ("classes", len(classes)),
                 ("functions", len(globals_) + len(extensions)), ("source", f"{base}.html"), ("url", self.public_url(base)),

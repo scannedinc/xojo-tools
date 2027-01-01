@@ -469,6 +469,7 @@ def parse_deprecation(div: Node) -> tuple[str, list]:
 FAMILIES = ("class", "control", "module", "interface")
 MEMBER_KINDS = ("shared property", "shared method", "property", "method", "event", "delegate", "const")
 TITLE_SUFFIX = re.compile(r"\s+(class|control|interface|module)\s*$", re.I)
+ABSTRACT = re.compile(r"\bthis is (?:a subclass of )?an abstract class\b", re.I)
 MODULE_TITLE = re.compile(r"^\s*The module\s+(.+?)\s*$", re.I)
 
 
@@ -490,6 +491,7 @@ class ConstRow:
     description_nodes: list
     page: str = ""
     anchor: str = ""
+    group: str = ""             # the heading above its table, when it names one
 
 
 @dataclass
@@ -501,8 +503,8 @@ class ClassPage:
     flags: list[str] = field(default_factory=list)
     superclass: str = ""
     superclass_href: str = ""
-    subclasses: list[tuple[str, str]] = field(default_factory=list)
-    interfaces: list[tuple[str, str]] = field(default_factory=list)
+    subclasses: list[tuple[str, str, int]] = field(default_factory=list)
+    interfaces: list[tuple[str, str, int]] = field(default_factory=list)
     members: list[MemberRef] = field(default_factory=list)
     const_pages: list[str] = field(default_factory=list)
     inline_consts: list[ConstRow] = field(default_factory=list)
@@ -510,12 +512,15 @@ class ClassPage:
     extension: bool = False     # a Xojo class that MBS extends
 
 
-def link_list(ul: Node) -> list[tuple[str, str]]:
+def link_list(ul: Node, depth: int = 0) -> list[tuple[str, str, int]]:
+    """(text, page, nesting depth) of each entry, in page order."""
     out = []
     for li in ul.elements("li"):
         a = li.find("a")
         if a is not None:
-            out.append((squash(text_of(a)), split_link(a.attrs.get("href", ""))[0]))
+            out.append((squash(text_of(a)), split_link(a.attrs.get("href", ""))[0], depth))
+        for nested in li.elements("ul"):
+            out.extend(link_list(nested, depth + 1))
     return out
 
 
@@ -556,7 +561,7 @@ def parse_member_list(ul: Node, refs: list[MemberRef], const_pages: list[str]) -
             parse_member_list(sub, refs, const_pages)
 
 
-def parse_const_table(table: Node) -> list[ConstRow]:
+def parse_const_table(table: Node, group: str = "") -> list[ConstRow]:
     """A Constant | Value | Description table, on class and -const pages."""
     rows = []
     # Direct rows only: a description cell can hold a table of its own.
@@ -566,13 +571,20 @@ def parse_const_table(table: Node) -> list[ConstRow]:
             continue
         a = cells[0].find("a")
         page, anchor = split_link(a.attrs["href"]) if a is not None and "href" in a.attrs else ("", "")
+        # Some declarations end the name with a comma, or lack the "=" that
+        # the site splits at, which leaves the name in the value cell.
+        name = squash(text_of(cells[0])).rstrip(",")
+        value = squash(text_of(cells[1]))
+        if not name:
+            name, _, value = value.partition(" ")
         rows.append(
             ConstRow(
-                name=squash(text_of(cells[0])),
-                value=squash(text_of(cells[1])),
+                name=name,
+                value=value,
                 description_nodes=list(cells[2].children) if len(cells) > 2 else [],
                 page=page,
                 anchor=anchor,
+                group="" if group.lower() == "constants" else group,
             )
         )
     return rows
@@ -584,12 +596,15 @@ def parse_class_page(source: str, root: Node) -> ClassPage:
     content = page_content(root)
     index = 0
     pending_h4 = ""
+    group = ""
     while index < len(content):
         node = content[index]
         index += 1
         if isinstance(node, str):
             continue
         tag = node.tag
+        if tag in ("h3", "h4"):
+            group = squash(text_of(node)) if page.name else ""
         if tag == "h3" and not page.name:
             for flag in badges(node):
                 if flag not in page.flags:
@@ -637,9 +652,9 @@ def parse_class_page(source: str, root: Node) -> ClassPage:
             pending_h4 = squash(text_of(node))
             continue
         if tag == "table":
-            page.inline_consts.extend(parse_const_table(node))
+            page.inline_consts.extend(parse_const_table(node, group))
             continue
-    if "abstract" not in page.flags and "this is an abstract class" in squash(text_of(page.item.body)).lower():
+    if "abstract" not in page.flags and ABSTRACT.search(squash(text_of(page.item.body))):
         page.flags.append("abstract")
     return page
 
@@ -674,9 +689,16 @@ def parse_blocks(source: str, root: Node) -> list[Item]:
 
 def parse_const_page(source: str, root: Node) -> list[ConstRow]:
     rows = []
+    group = ""
+    headings = 0
     for node in page_content(root):
-        if isinstance(node, Node) and node.tag == "table":
-            rows.extend(parse_const_table(node))
+        if not isinstance(node, Node):
+            continue
+        if node.tag in ("h3", "h4"):
+            headings += 1
+            group = squash(text_of(node)) if headings > 1 else ""    # the first is the page title
+        elif node.tag == "table":
+            rows.extend(parse_const_table(node, group))
     return rows
 
 
@@ -689,19 +711,27 @@ class TopicPage:
     source: str
     name: str = ""
     description_nodes: list = field(default_factory=list)
+    sections: list[tuple[str, Node]] = field(default_factory=list)
 
 
 def parse_topic_page(source: str, root: Node) -> TopicPage:
     page = TopicPage(source=source)
+    pending = ""
+    listed = False
     for node in page_content(root):
         if isinstance(node, str):
             continue
         if node.tag == "h3" and not page.name:
             page.name = squash(text_of(node))
-        elif node.tag == "p" and page.name and not page.description_nodes:
+        elif node.tag == "p" and page.name and not page.description_nodes and not listed:
             page.description_nodes = list(node.children)
+        elif node.tag == "h4":
+            pending = squash(text_of(node)).rstrip(":")
         elif node.tag == "ul":
-            break
+            listed = True    # the topic's own items, which the build lists itself
+            if pending:
+                page.sections.append((pending, node))
+                pending = ""
     return page
 
 
@@ -730,6 +760,10 @@ def parse_plugin_page(source: str, root: Node) -> PluginPage:
             page.name = match.group(1) if match else squash(text_of(node))
         elif node.tag == "h4":
             pending = squash(text_of(node))
+        elif node.tag == "li":
+            # The FAQ list: an item outside any list, its label before its own list.
+            label = squash(text_of([c for c in node.children if isinstance(c, str)]))
+            page.sections += [(label, ul) for ul in node.elements("ul")]
         elif node.tag == "ul":
             if pending:
                 page.sections.append((pending.rstrip(":"), node))
@@ -818,7 +852,7 @@ def _example_metadata(container: Node, page: ExamplePage) -> None:
         if href.endswith(".zip") and not page.download:
             page.download = href
     for node in container.walk():
-        if node.tag == "div" and node.attrs.get("class") == "RB_Code":
+        if node.tag == "div" and node.attrs.get("class") in ("RB_Code", "RB_Note"):
             page.code.append(text_of(node).rstrip("\n"))
 
 
@@ -880,6 +914,7 @@ class Resolver:
         # source basename -> (output path, fragment).
         self.aliases: dict[str, tuple[str, str]] = {}
         self.site_url = ""
+        self.anchors: dict[str, list[str]] = {}      # page -> its anchors, in order
         self.unresolved: dict[str, int] = {}
         self.samples: dict[str, str] = {}
 
@@ -893,6 +928,11 @@ class Resolver:
         page, anchor = split_link(href)
         if not page:
             return "#" + anchor if anchor else None
+        known = self.anchors.get(page)
+        if anchor and known and anchor not in known:
+            # An old number. Right when the page documents one thing; otherwise
+            # link the top of the page.
+            anchor = known[0] if len(known) == 1 else ""
         out = self.pages.get(page)
         fragment = ""
         if out is None and page in self.aliases:
