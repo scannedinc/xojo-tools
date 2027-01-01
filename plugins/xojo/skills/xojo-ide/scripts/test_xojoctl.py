@@ -5,7 +5,8 @@ Runs a mock IDE over the SAME transport the real client would use on this
 platform -- AF_UNIX on macOS/Linux, loopback TCP on Windows -- so on each
 platform it exercises the code path that platform actually takes.
 
-    python3 test_xojoctl.py
+    python3 test_xojoctl.py                 every test, in parallel processes
+    python3 test_xojoctl.py test_framer     only the named tests
 
 Exits 0 if every check passes.
 """
@@ -13,6 +14,7 @@ Exits 0 if every check passes.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import contextlib
 import http.server
 import io
@@ -22,6 +24,7 @@ import re
 import shutil
 import socket
 import struct
+import subprocess
 import sys
 import tempfile
 import threading
@@ -1554,7 +1557,8 @@ def test_manifest() -> None:
         shutil.rmtree(root, ignore_errors=True)
 
 
-def test_analyze_session() -> None:
+@contextlib.contextmanager
+def analyze_session():
     """analyze --project: one bracketed open -> analyze -> close session.
 
     The invariants under test: the target is opened FRESH (a stale open
@@ -1562,7 +1566,6 @@ def test_analyze_session() -> None:
     grow AND the front path to match, a bystander front project is never
     closed, and a broken bracket can never exit 0.
     """
-    print("\nanalyze --project (bracketed session)")
     ide = MockIDE()
     old_analyze, old_wait = X.script_analyze_project, X.AGENT_ANSWER_WAIT
     old_pids, old_ide_pids = X.all_pids, X.commands._ide_pids
@@ -1589,6 +1592,21 @@ def test_analyze_session() -> None:
     try:
         set_global("open_client", fake_open)
 
+        yield ide, run, tmp, proj
+    finally:
+        set_global("open_client", old_open)
+        set_global("script_analyze_project", old_analyze)
+        set_global("AGENT_ANSWER_WAIT", old_wait)
+        set_global("_ide_pids", old_ide_pids)
+        set_global("all_pids", old_pids)
+        set_global("IDE_QUIT_TIMEOUT", old_quit_timeout)
+        ide.close()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_session_opening() -> None:
+    print("\nanalyze --project (opening)")
+    with analyze_session() as (ide, run, tmp, proj):
         ide.window_count, ide.front_path = 1, proj
         n0 = len(ide.scripts)
         res = run(project=proj)
@@ -1617,6 +1635,10 @@ def test_analyze_session() -> None:
         check("session: a stale open copy is discard-closed first",
               (res.exit_code, res.result["session"]["was_open"]), (0, True))
 
+
+def test_session_failures() -> None:
+    print("\nanalyze --project (failures)")
+    with analyze_session() as (ide, run, tmp, proj):
         ide.window_count, ide.front_path = 1, "/tmp/OtherProject.xojo_project"
         ide.open_is_noop = True
         n0 = len(ide.scripts)
@@ -1650,8 +1672,11 @@ def test_analyze_session() -> None:
               (res.exit_code, res.outcome,
                any(n["code"] == "session_not_closed" for n in res.notes)),
               (X.EX_PROJECT_ERRORS, "project_errors", True))
-        set_global("script_analyze_project", old_analyze)
 
+
+def test_session_ide_quit() -> None:
+    print("\nanalyze --project (Xojo quitting)")
+    with analyze_session() as (ide, run, tmp, proj):
         # On Windows the IDE can quit when its last project closes, which
         # breaks off the reply. Only the missing process tells.
         def close(save=False):
@@ -1702,6 +1727,10 @@ def test_analyze_session() -> None:
               (res.exit_code, quit_note(res)), (X.EX_SCRIPT_ERROR, False))
         ide.close_fails = False
 
+
+def test_session_spans() -> None:
+    print("\nanalyze --project (spans)")
+    with analyze_session() as (ide, run, tmp, proj):
         # In Agentic Mode, 2026r4 leaves the errors file beside the project.
         errors_path = os.path.join(tmp, X.AGENT_ERRORS_FILE)
         entries = {
@@ -1751,15 +1780,6 @@ def test_analyze_session() -> None:
                   (spans(entries, **over), os.path.exists(errors_path)),
                   ([None, None], True))
             os.remove(errors_path)
-    finally:
-        set_global("open_client", old_open)
-        set_global("script_analyze_project", old_analyze)
-        set_global("AGENT_ANSWER_WAIT", old_wait)
-        set_global("_ide_pids", old_ide_pids)
-        set_global("all_pids", old_pids)
-        set_global("IDE_QUIT_TIMEOUT", old_quit_timeout)
-        ide.close()
-        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def test_all_warnings() -> None:
@@ -2180,13 +2200,13 @@ def test_render_output_with_warning() -> None:
     check("a None output is never rendered", "None" in buf2.getvalue(), False)
 
 
-def test_command_flows() -> None:
+@contextlib.contextmanager
+def command_flows():
     """End-to-end cmd_analyze/cmd_build/cmd_script against the mock IDE: the
     verdict logic that decides exit codes, judged over every reply part.
     Without these, reverting the multi-part judging or the build backstop
     passes the whole suite.
     """
-    print("\ncommand flows (mock IDE end-to-end)")
     ide = MockIDE()
     old_open = X.open_client
     old_analyze = X.script_analyze_project
@@ -2205,7 +2225,16 @@ def test_command_flows() -> None:
 
     try:
         set_global("open_client", fake_open)
+        yield ide, run
+    finally:
+        set_global("open_client", old_open)
+        set_global("script_analyze_project", old_analyze)
+        ide.close()
 
+
+def test_command_flows() -> None:
+    print("\ncommand flows (mock IDE end-to-end)")
+    with command_flows() as (ide, run):
         res = run(X.cmd_build, target=["9"], reveal=False,
                   stop_on_error=False, build_timeout=5.0)
         check("build: path plus sentinel is success",
@@ -2256,7 +2285,6 @@ def test_command_flows() -> None:
             check("analyze: diagnostic ids stay unique (%s)" % (kind or "clean"),
                   len({d["id"] for d in res.diagnostics}),
                   len(res.diagnostics))
-        set_global("script_analyze_project", old_analyze)
 
         # The appended sentinel ends the wait as soon as the script
         # finishes, so a script that warns and prints nothing returns at
@@ -2274,6 +2302,10 @@ def test_command_flows() -> None:
         check("script: late output recovered end-to-end",
               res.result["output"], "42")
 
+
+def test_reload_flows() -> None:
+    print("\nreload flows (mock IDE end-to-end)")
+    with command_flows() as (ide, run):
         def reload(item=None, file=None, discard=True, changed=False):
             return run(X.cmd_reload, item=item, file=file, discard=discard,
                        changed=changed)
@@ -2423,10 +2455,6 @@ def test_command_flows() -> None:
         check_raises("reload: --file needs a saved project",
                      lambda: reload(file=[alpha]), X.XojoError)
         shutil.rmtree(root, ignore_errors=True)
-    finally:
-        set_global("open_client", old_open)
-        set_global("script_analyze_project", old_analyze)
-        ide.close()
 
 
 class MockAgentServer:
@@ -2979,50 +3007,52 @@ def test_settings() -> None:
             sys.modules["winreg"] = old_reg
 
 
-def main() -> int:
-    test_escaping()
-    test_shell_path()
-    test_framer()
-    test_classification()
-    test_normalization()
-    test_spans()
-    test_targets()
-    test_sanitize()
-    test_analyze_script_shape()
-    test_help_width()
-    test_invocation_name()
-    test_bom_handling()
-    test_channel_classification()
-    test_help()
-    test_helptext_generic()
-    test_target_table()
-    test_settings()
-    test_error_paths()
-    test_split_reply()
-    test_sentinel_no_stomp()
-    test_probe_timeout()
-    test_cli_guards()
-    test_usage_json()
-    test_close_semantics()
-    test_reload_semantics()
-    test_manifest()
-    test_analyze_session()
-    test_all_warnings()
-    test_projects()
-    test_arg_validation()
-    test_no_aliases()
-    test_worst_of()
-    test_discovery_budget()
-    test_send_deadline()
-    test_peer_uid()
-    test_render_output_with_warning()
-    test_command_flows()
-    test_agent_server()
-    test_which_project()
-    test_client()
-    print("\n%d passed, %d failed" % (PASS, FAIL))
-    return 1 if FAIL else 0
+TESTS = [name for name in globals() if name.startswith("test_")]
+
+# The slowest test takes about 20 seconds, nearly all of it waiting.
+TEST_TIMEOUT = 300
+WORKERS = 8
+
+
+def run_isolated(name: str) -> tuple:
+    """Run one test in its own process: (output, passed, failed)."""
+    try:
+        proc = subprocess.run(
+            [sys.executable, os.path.abspath(__file__), name],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, universal_newlines=True,
+            errors="replace", timeout=TEST_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return "\n  FAIL %s timed out\n" % name, 0, 1
+    body, _, summary = proc.stdout.rstrip().rpartition("\n")
+    counts = re.match(r"(\d+) passed, (\d+) failed$", summary)
+    if counts is None:
+        return "%s\n  FAIL %s crashed\n" % (proc.stdout, name), 0, 1
+    passed, failed = int(counts.group(1)), int(counts.group(2))
+    if proc.returncode and not failed:
+        return "%s\n  FAIL %s: exit %s\n" % (body, name, proc.returncode), passed, 1
+    return body, passed, failed
+
+
+def main(names: list) -> int:
+    """Run the named tests here, or every test in parallel processes."""
+    unknown = [n for n in names if n not in TESTS]
+    if unknown:
+        print("unknown test: %s" % ", ".join(unknown))
+        return 2
+    passed = failed = 0
+    if names:
+        for name in names:
+            globals()[name]()
+        passed, failed = PASS, FAIL
+    else:
+        with concurrent.futures.ThreadPoolExecutor(WORKERS) as pool:
+            for output, ok, bad in pool.map(run_isolated, TESTS):
+                print(output)
+                passed, failed = passed + ok, failed + bad
+    print("\n%d passed, %d failed" % (passed, failed))
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

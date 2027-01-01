@@ -8,6 +8,8 @@ python3 test_xojoctl.py
 
 No live Xojo IDE is needed. The suite exits 0 when every check passes.
 
+Each test function runs in its own process, several at a time, because most of the running time is spent waiting on the client's real timeouts. To run only some of them, in one process, name them: `python3 test_xojoctl.py test_framer`.
+
 The tests run a mock IDE over the same transport the real client uses on the current platform: `AF_UNIX` on macOS and Linux, loopback TCP on Windows. Each platform therefore exercises its own code path.
 
 The suite covers framing (partial reads, several messages per `recv`, size caps), reply classification, diagnostic normalization, value escaping including an injection payload, argument validation, the timeout path, and the command flows end to end against the mock.
