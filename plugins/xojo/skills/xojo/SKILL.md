@@ -262,7 +262,14 @@ The Xojo IDE writes and reads `.xojo_code`, `.xojo_window`, and the other files 
 
 ## Validating project changes
 
-After creating or editing a project in Xojo Project format, validate it with the `xojo-lint` skill, which ships beside this one. Its `xojo_lint.py` script checks the structure of every `.xojo_*` file, warns about items and designer properties that are out of order, and repairs both together with other safe serialization details. Load that skill for the commands and the diagnostic codes. Never format a project the user has designated read-only.
+After creating or editing a project in Xojo Project format, first validate it with the `xojo-lint` skill, which ships beside this one. Its `xojo_lint.py` script checks the structure of every `.xojo_*` file, warns about items and designer properties that are out of order, and repairs both together with other safe serialization details. Load that skill for the commands and the diagnostic codes. Never format a project the user has designated read-only.
+
+Then analyze it in Xojo with the `xojo-ide` skill. **Consider an analysis with every warning on**, above all when you finish a piece of work. Xojo leaves several useful warnings off by default: deprecated symbols that have a replacement, conversions that lose precision or a sign, and floating-point comparisons.
+
+- **Use `xojoctl analyze --project PATH --discard --all-warnings`.** It turns the warnings on for that one analysis, and then restores the project's own settings. Do not change those settings any other way, and never turn a warning off.
+- **Have the user save in Xojo first.** The command closes the project without saving if it is open, and opens it again at the end.
+- **Fix the warnings that your own code causes.** For a parameter that an event handler does not need, add `#Pragma Unused` with the parameter's name.
+- **Report warnings in code that you did not write, but do not fix them unasked.** An older project can have very many.
 
 ## Scope
 
