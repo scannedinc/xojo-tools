@@ -160,6 +160,14 @@ Analyze one item instead of the whole project with `--item MyClass`.
 
 `xojoctl analyze --project ~/Projects/MyApp.xojo_project --discard` runs the whole checkpoint as one command. It opens the project fresh from disk, analyzes it, and closes it without saving. If a stale copy of that project is already open, it closes that copy first. It never closes a different project. The closes discard unsaved changes, so the command requires `--discard`. If the final close fails after a clean analyze, the command exits 4; after errors the analyze exit code stands, and `session.closed: false` in the JSON says the project is still open. Either way the document carries a `session_not_closed` note, because a project left open is not safe to edit.
 
+Add `--all-warnings` to report every kind of warning, including those that the project has turned off in Project > Analysis Warnings:
+
+```sh
+xojoctl analyze --project ~/Projects/MyApp.xojo_project --discard --all-warnings
+```
+
+Xojo reads those settings only when it opens a project, and keeps them in the hidden `.xojo_uistate` file beside it. So `xojoctl` changes that file before the project opens, and puts the original back after the project closes. If the project was open, `xojoctl` opens it again at the end. Save in Xojo first: as with any `--discard`, unsaved changes are lost. The project must be in Xojo Project format. If the project could not be closed, a `warnings_not_restored` note names a backup of your settings, and the next `--all-warnings` run restores them.
+
 ### List the build targets
 
 ```console

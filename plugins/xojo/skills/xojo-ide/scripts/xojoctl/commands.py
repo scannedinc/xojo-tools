@@ -25,6 +25,7 @@ from .scripts import *  # noqa: F401,F403
 from .manifest import *  # noqa: F401,F403
 from .targets import *  # noqa: F401,F403
 from .settings import *  # noqa: F401,F403
+from .analysiswarnings import *  # noqa: F401,F403
 from .diagnostics import *  # noqa: F401,F403
 from .render import *  # noqa: F401,F403
 from .connection import *  # noqa: F401,F403
@@ -278,6 +279,46 @@ def _span_file(path: str, res: Result) -> Optional[str]:
 
 
 def cmd_analyze(args: argparse.Namespace, res: Result) -> None:
+    if not getattr(args, "all_warnings", False):
+        _analyze(args, res)
+        return
+    if not getattr(args, "discard", False) or getattr(args, "project", None) is None:
+        raise XojoError("--all-warnings needs --project PATH --discard: the "
+                        "IDE reads the warning settings only when it opens "
+                        "the project")
+    warnings = AllWarnings(_validated_project_path(args.project, "--project"))
+    try:
+        _analyze(args, res, warnings)
+    finally:
+        warnings.restore(closed=res.result.get("session", {}).get("closed", False))
+        res.result["warnings"] = warnings.result()
+        if warnings.applied:
+            res.notes.append(note(Note.WARNINGS_NOT_RESTORED,
+                                  backup=warnings.backup))
+    session = res.result["session"]
+    if session["was_open"] and session["closed"]:
+        session["reopened"] = _reopen(args, res, session["project"])
+
+
+def _reopen(args: argparse.Namespace, res: Result, path: str) -> bool:
+    """Best-effort open of a project the session found open and closed."""
+    try:
+        # Not connected(): that would replace the analysis in res.raw.
+        client = open_client(args, res)
+        try:
+            client.exchange(script_open_project(path))
+            if _same_project_path(_front_project_path(client), path):
+                return True
+        finally:
+            client.close()
+    except (XojoError, OSError):
+        pass
+    res.notes.append(note(Note.PROJECT_NOT_REOPENED))
+    return False
+
+
+def _analyze(args: argparse.Namespace, res: Result,
+             warnings: Optional[AllWarnings] = None) -> None:
     item = getattr(args, "item", None)
     if item is not None and not item.strip():
         # An empty --item (an unset shell variable, usually) would silently
@@ -313,7 +354,7 @@ def cmd_analyze(args: argparse.Namespace, res: Result) -> None:
             # Attached NOW so the record survives every raise: a timeout
             # document must still say the session left the project open.
             res.result["session"] = session
-            if not _session_open(client, res, path, session):
+            if not _session_open(client, res, path, session, warnings):
                 res.timing = {"started_at": _iso_utc(wall),
                               "elapsed_ms": int((time.monotonic() - started) * 1000)}
                 return          # a fatal load classified itself
@@ -683,7 +724,8 @@ def _front_project_path(client: Client) -> Optional[str]:
 
 
 def _session_open(client: Client, res: Result, path: str,
-                  session: Dict[str, Any]) -> bool:
+                  session: Dict[str, Any],
+                  warnings: Optional[AllWarnings] = None) -> bool:
     """Make PATH the front project, freshly loaded from disk.
 
     OpenFile on an already-open project is a no-op, so an open-then-analyze
@@ -707,11 +749,15 @@ def _session_open(client: Client, res: Result, path: str,
         if before is None:
             raise ProtocolError("could not count the open workspaces, so "
                                 "this session cannot prove what it analyzed")
+        if warnings:
+            warnings.apply()
         ex = client.exchange(script_open_project(path))
         worst = worst_of(_judged_parts(client, ex))
         if worst is not None and worst.verdict is Verdict.OPEN_ERRORS:
             if worst.fatal:
                 # The project would not load; that verdict IS the result.
+                if warnings:
+                    warnings.restore(closed=True)
                 apply_classification(res, worst, False)
                 return False
             # A partially loaded project can under-report deprecations;
@@ -724,7 +770,10 @@ def _session_open(client: Client, res: Result, path: str,
         if attempt == 1 and _same_project_path(front, path):
             # The count did not grow but PATH is frontmost: the IDE raised
             # an already-open stale copy. Close it and open once more.
+            if warnings:
+                warnings.before_retry()
             client.exchange(script_close_project(save=False))
+            session["was_open"] = True
             continue
         break
     raise XojoError(

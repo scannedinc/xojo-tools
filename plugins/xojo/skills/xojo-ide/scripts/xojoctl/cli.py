@@ -344,6 +344,10 @@ def build_parser() -> argparse.ArgumentParser:
                    help="with --project: open it fresh from disk, analyze it, "
                         "and close it without saving, which discards unsaved "
                         "changes; always uses IDE Communicator")
+    s.add_argument("--all-warnings", action="store_true",
+                   help="with --discard: report every kind of analysis "
+                        "warning, restore the project's own warning settings "
+                        "afterward, and reopen the project if it was open")
     s.set_defaults(func=cmd_analyze)
 
     s = sub.add_parser("build", parents=[conn, out, pol],

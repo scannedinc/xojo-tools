@@ -31,6 +31,7 @@ The suite covers framing (partial reads, several messages per `recv`, size caps)
 | `manifest.py` | Reading a `.xojo_project` manifest: which project item a file on disk is |
 | `targets.py` | The transcribed `BuildApp` table |
 | `settings.py` | Reading and writing Xojo's settings in the Windows registry |
+| `analysiswarnings.py` | Turning every analysis warning on for one session, and restoring the project's own settings |
 | `diagnostics.py` | Flattening the IDE's shapes into the documented JSON |
 | `render.py` | Terminal output and sanitising |
 | `connection.py` | Choosing and opening a transport |

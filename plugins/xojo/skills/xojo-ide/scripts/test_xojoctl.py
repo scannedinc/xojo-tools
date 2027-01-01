@@ -21,6 +21,7 @@ import os
 import re
 import shutil
 import socket
+import struct
 import sys
 import tempfile
 import threading
@@ -1761,6 +1762,157 @@ def test_analyze_session() -> None:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def test_all_warnings() -> None:
+    """analyze --all-warnings: every warning on for one session only.
+
+    The invariants: the user's file comes back byte for byte whenever the
+    project is known to be closed, and survives as a backup otherwise.
+    """
+    print("\nanalyze --all-warnings")
+
+    def group(values, gid=0x43):
+        body = b"".join(struct.pack(">8si8si", b"nameInt ", c, b"dataInt ", v)
+                        for c, v in values)
+        return (b"WrnPGrup" + struct.pack(">II", 4 + len(body), gid) + body
+                + b"EndGInt " + struct.pack(">I", gid))
+
+    def decoded(data):
+        start = data.index(b"WrnPGrup")
+        length = struct.unpack_from(">I", data, start + 8)[0]
+        return {struct.unpack_from(">i", data, at + 8)[0]:
+                struct.unpack_from(">i", data, at + 20)[0]
+                for at in range(start + 16, start + 12 + length, 24)}
+
+    every = {c: 1 for c in X.WARNING_CODES}
+    rest = b"SwStGrup" + struct.pack(">II", 4, 1) + b"EndGInt " + struct.pack(">I", 1)
+    check("no file gives a group with every warning on",
+          decoded(X.all_warnings_on(b"")), every)
+    check("a file without a group keeps its records",
+          X.all_warnings_on(rest).endswith(rest), True)
+    got = X.all_warnings_on(rest + group([(2, 0), (9, 0), (99, 0)]) + rest)
+    check("a group is replaced in place, unknown codes included",
+          (got.startswith(rest), got.endswith(rest), got.count(b"WrnPGrup"),
+           decoded(got)), (True, True, 1, {**every, 99: 1}))
+    for label, bad in (("truncated", group([(2, 0)])[:-6]),
+                       ("with a wrong entry",
+                        group([(2, 0)]).replace(b"dataInt ", b"dataXXX "))):
+        check_raises("a group %s is refused" % label,
+                     lambda: X.all_warnings_on(bad), X.XojoError)
+
+    tmp = tempfile.mkdtemp()
+    for name, want in (("App", ".App"), ("App 2.0", ".App 2"),
+                       ("App.Tool", ".App")):
+        check("the UI state file of %s" % name,
+              os.path.basename(X.uistate_path(
+                  os.path.join(tmp, name + ".xojo_project"))),
+              want + ".xojo_uistate")
+    check_raises("other project formats are refused",
+                 lambda: X.uistate_path("/tmp/App.xojo_binary_project"), X.XojoError)
+
+    ide = MockIDE()
+    old_open, old_analyze = X.open_client, X.script_analyze_project
+    proj = os.path.join(tmp, "Mock.xojo_project")
+    state = os.path.join(tmp, ".Mock.xojo_uistate")
+    backup = os.path.join(tmp, ".Mock.before-all-warnings.xojo_uistate")
+    with open(proj, "w") as fh:
+        fh.write("x")
+    during = []
+
+    def put(path, data):
+        with open(path, "wb") as fh:
+            fh.write(data)
+
+    def get(path):
+        if not os.path.exists(path):
+            return None
+        with open(path, "rb") as fh:
+            return fh.read()
+
+    def analyze():
+        during.append(decoded(get(state)))
+        return old_analyze()
+
+    def run(**over):
+        base = dict(quiet=True, json=False, timeout=5.0, warm_timeout=5.0,
+                    connect_timeout=5.0, color="never", warnings_as_errors=False,
+                    item=None, severity="all", analyze_timeout=5.0,
+                    project=proj, discard=True, all_warnings=True)
+        base.update(over)
+        res = X.Result(command="analyze")
+        X.cmd_analyze(argparse.Namespace(**base), res)
+        return res
+
+    def codes(res):
+        return [n["code"] for n in res.notes]
+
+    try:
+        set_global("open_client", lambda args, res: X.Client(
+            ide.transport(), first_ceiling=5.0, reply_ceiling=5.0))
+        set_global("script_analyze_project", analyze)
+        check_raises("--all-warnings needs --discard",
+                     lambda: run(discard=False), X.XojoError)
+        check_raises("and --project", lambda: run(project=None), X.XojoError)
+
+        ide.window_count, ide.front_path = 0, None
+        res = run()
+        check("the analysis sees every warning on", during, [every])
+        check("and no file is left where there was none",
+              (res.exit_code, get(state), get(backup), res.result["warnings"]),
+              (0, None, None, {"restored": True, "backup": None}))
+        check("a project that was closed stays closed",
+              ("reopened" in res.result["session"], ide.window_count), (False, 0))
+
+        mine = group([(2, 0), (9, 0)]) + rest
+        put(state, mine)
+        ide.window_count, ide.front_path = 1, proj
+        res = run()
+        check("the user's settings come back byte for byte",
+              (get(state), get(backup)), (mine, None))
+        check("a project that was open is open again",
+              (res.result["session"]["reopened"], ide.window_count), (True, 1))
+
+        ide.window_count, ide.front_path = 0, None
+        ide.close_fails = True
+        res = run()
+        check("a project left open keeps the settings in a backup",
+              (get(state), get(backup), "warnings_not_restored" in codes(res),
+               res.result["warnings"]),
+              (mine, mine, True, {"restored": False, "backup": backup}))
+        ide.close_fails = False
+        # Closing that project by hand made the IDE save the changed settings.
+        put(state, X.all_warnings_on(mine))
+        ide.window_count, ide.front_path = 0, None
+        res = run()
+        check("the next run restores them from that backup",
+              (get(state), get(backup), "warnings_not_restored" in codes(res)),
+              (mine, None, False))
+
+        if os.name == "posix":
+            outside = os.path.join(tmp, "outside")
+            put(outside, mine)
+            for path in (state, backup):
+                kept = get(state)
+                if path == state:
+                    os.remove(state)
+                os.symlink(outside, path)
+                ide.window_count, ide.front_path = 0, None
+                check_raises("a symbolic link is refused", run, X.XojoError)
+                check("and the file it points to is untouched",
+                      (get(outside), os.path.islink(path)), (mine, True))
+                os.remove(path)
+                put(state, kept)
+
+        ide.open_is_noop = True
+        check_raises("a failed open raises", run, X.XojoError)
+        check("and loses no settings", (get(state), get(backup)), (mine, mine))
+        ide.open_is_noop = False
+    finally:
+        set_global("open_client", old_open)
+        set_global("script_analyze_project", old_analyze)
+        ide.close()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def test_projects() -> None:
     """WindowTitle is 0-based and index 0 is frontmost, established live."""
     print("\nprojects / workspace enumeration")
@@ -2855,6 +3007,7 @@ def main() -> int:
     test_reload_semantics()
     test_manifest()
     test_analyze_session()
+    test_all_warnings()
     test_projects()
     test_arg_validation()
     test_no_aliases()

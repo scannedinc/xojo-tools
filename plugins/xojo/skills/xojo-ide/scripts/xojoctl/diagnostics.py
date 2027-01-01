@@ -339,6 +339,18 @@ class Note:
         "so the project is still open in the IDE. Disk edits made now would "
         "go stale, and an IDE-side save would overwrite them.",
         "Close it before editing: %s close --discard" % INVOCATION)
+    WARNINGS_NOT_RESTORED = (
+        "warnings_not_restored", "warning",
+        "The project may still be open with every analysis warning on, and "
+        "the IDE saves that when the project closes. The user's own settings "
+        "are in the file that 'backup' names.",
+        "Close the project, then run the same command again, or move the "
+        "backup over the project's .xojo_uistate file.")
+    PROJECT_NOT_REOPENED = (
+        "project_not_reopened", "warning",
+        "The project was open before this analysis, and could not be opened "
+        "again afterward.",
+        "%s open PATH" % INVOCATION)
     ITEM_RELOAD_UNSUPPORTED = (
         "item_reload_unsupported", "info",
         "Reloading single project items needs Xojo %s or later, so the whole "

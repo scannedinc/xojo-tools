@@ -68,6 +68,7 @@ The IDE's own shapes are awkward, so `xojoctl` normalizes them.
 ## What `result` adds for some commands
 
 - **`analyze --project PATH --discard` adds `result.session`**: `{project, was_open, closed}`, plus `open_issues: true` when the project loaded with non-fatal complaints. `closed: false` means the bracketed session left the project open in the IDE — every such document also carries a `session_not_closed` note, and a clean analyze is promoted to exit 4. Do not edit project files on disk while `closed` is `false`.
+- **`--all-warnings` adds `result.warnings`**: `{restored, backup}`. `restored: false` means the project may still be open with every warning on. `backup` is then the path of the file with the project's own settings, and a `warnings_not_restored` note says how to restore them. `session.reopened` appears when the project was open before: `true` once it is open again, or `false` with a `project_not_reopened` note.
 - **`reload` adds `result.mechanism`** and a few related fields.
   - `result.mechanism` is one of four values:
     - `"reload_project_item"`: Xojo 2026r3's `ReloadProjectItem` reloaded just the named items.
