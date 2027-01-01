@@ -9,9 +9,10 @@ Usage:
 <target> is a project directory, a .xojo_project manifest, a .xojo_uistate
 file, or a .xojo_binary_project file.
 
-Why this exists: Analyze Project only reports deprecated API 1.0 calls when the
-"Item1 is deprecated" warnings are enabled, and they are off by default. The
-setting is per-project -- there is no global preference to set once, no key in
+Why this exists: Analyze Project only reports deprecated API 1.0 calls that
+have a replacement when "Item1 is deprecated. You should use Item2 instead" is
+enabled, and it is off by default. The setting is per-project -- there is no
+global preference to set once, no key in
 com.xojo.xojo.plist, and no IDE-scripting command that reaches it (DoCommand
 offers CheckProjectErrors but nothing that touches warning settings). What the
 IDE stores is a binary "WrnPGrup" record: at offset 0 of the project's hidden
@@ -24,10 +25,12 @@ in .xojo_binary_project files.
     trailer, at 12 + length: "EndGInt " uint32 BE groupID
     (length = 4 + 24 * entryCount)
 
-Only the default-off warnings are recorded; a warning absent from the block is
-one that defaults to on. The three that matter for migration are -2 ("Item1 is
-deprecated"), 2 ("Item1 is deprecated. You should use Item2 instead") and 16
-("Show API 2 Desktop control deprecations").
+A fresh block records only the default-off warnings. In a block, an absent
+warning is on, except 16, which is off. The ids to enable for migration are 2
+("Item1 is deprecated. You should use Item2 instead"), -2 (no row of its own;
+the IDE sets it together with 2) and 16 ("Show API 2 Desktop control
+deprecations"). "Item1 is deprecated" is id 1, on by default. Every id is
+listed in the xojo skill's references/xojo-file-formats/xojo-uistate.md.
 
 Two ordering rules, both load-bearing:
 
@@ -38,8 +41,9 @@ Two ordering rules, both load-bearing:
 - **Patch existing entries in place; never append one.** Appending would have
   to rewrite the length and the trailer and whatever outer framing surrounds
   the block; a same-size value flip cannot corrupt anything. A freshly
-  created project has no block at all -- one open + close in the IDE
-  materializes it with every entry present -- so appending is never needed.
+  created project has no block at all -- open it, run Analyze Project and
+  close it, and the IDE writes one with every entry present -- so appending
+  is never needed.
 """
 import argparse
 import collections
@@ -47,19 +51,28 @@ import pathlib
 import struct
 import sys
 
-# The warning ids to enable: both deprecation warnings plus the API 2.0 Desktop
-# control deprecations toggle, which gates exactly the control renames an API
-# 1 -> 2 migration is chasing.
+# The warning ids to enable: the deprecation warning with a replacement (2 and
+# its companion -2) plus the API 2.0 Desktop control deprecations toggle, which
+# gates exactly the control renames an API 1 -> 2 migration is chasing.
 DEPRECATION_IDS = (-2, 2, 16)
 
 # Labels for the ids observed in IDE-written blocks. Unknown ids decode and
 # report as "?" rather than failing: the set may grow with the IDE.
 LABELS = {
-    -2: "Item1 is deprecated",
+    -2: "(set together with id 2)",
+    1: "Item1 is deprecated",
     2: "Item1 is deprecated. You should use Item2 instead",
+    3: "old-style constructor",
+    4: "unknown pragma name",
     5: "conversion may lose precision",
     6: "conversion loses sign information",
     7: "floating-point equality comparison",
+    8: "custom warning string (#Pragma Warning)",
+    9: "unused local variable",
+    10: "unused method parameter",
+    11: "unused event parameter",
+    12: "property shadows another",
+    13: "constant shadows another",
     14: "pre-2014r3 Item1/Item2 reference change",
     16: "Show API 2 Desktop control deprecations",
 }

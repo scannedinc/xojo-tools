@@ -42,7 +42,7 @@ Stop and resolve that; do not convert types by hand. See "What the IDE handles" 
 
 ## Deprecated vs removed
 
-Deprecated API 1.0 calls still compile and run; Analyze Project flags them once "Item1 is deprecated" warnings are enabled (Project ▸ Analysis Warnings, off by default—see **Turning the deprecation warnings on** below for the programmatic path). This means conversion can proceed category by category with a working project at every checkpoint.
+Deprecated API 1.0 calls still compile and run; Analyze Project flags those with a replacement once "Item1 is deprecated. You should use Item2 instead" is enabled (Project ▸ Analysis Warnings, off by default—see **Turning the deprecation warnings on** below for the programmatic path). This means conversion can proceed category by category with a working project at every checkpoint.
 
 The two buckets that are *not* ordinary deprecations are easy to confuse, and only one of them blocks a build:
 
@@ -55,7 +55,7 @@ The status comes from the per-release tables in Xojo's own `deprecations.md`, no
 
 ## Turning the deprecation warnings on
 
-Analyze Project reports deprecations only while the "Item1 is deprecated" warnings are enabled, and the setting is **per project**—there is no global preference, no key in the IDE's plist, and no IDE-scripting command that reaches it (`DoCommand` offers `CheckProjectErrors`, which *runs* the analysis, but nothing that configures it). The IDE stores the checkbox states in a binary `WrnPGrup` record: at offset 0 of the project's hidden `.xojo_uistate` for text-format projects, embedded in the container itself for `.xojo_binary_project` files. A brand-new project has no record at all: the record is analysis state, so the IDE first writes one when a project that has *been analyzed* closes—verified live on 2026r2.1, where a plain open-and-close left no record and an open → analyze → close cycle materialized it complete.
+Analyze Project reports a deprecated symbol that has a replacement only while "Item1 is deprecated. You should use Item2 instead" is enabled. It is off by default, and the setting is **per project**—there is no global preference, no key in the IDE's plist, and no IDE-scripting command that reaches it (`DoCommand` offers `CheckProjectErrors`, which *runs* the analysis, but nothing that configures it). The IDE stores the checkbox states in a binary `WrnPGrup` record: at offset 0 of the project's hidden `.xojo_uistate` for text-format projects, embedded in the container itself for `.xojo_binary_project` files. A brand-new project has no record at all: the record is analysis state, so the IDE first writes one when a project that has *been analyzed* closes—verified live on 2026r2.1, where a plain open-and-close left no record and an open → analyze → close cycle materialized it complete.
 
 The bundled script reads and patches it:
 
@@ -64,7 +64,7 @@ python3 $SKILL/scripts/analysis_warnings.py <project-dir>            # report
 python3 $SKILL/scripts/analysis_warnings.py <project-dir> --enable   # turn on
 ```
 
-`--enable` sets both deprecation warnings plus "Show API 2 Desktop control deprecations" (warning ids -2, 2 and 16; the record format is documented in the script's docstring). Two rules, both mandatory:
+`--enable` turns on "Item1 is deprecated. You should use Item2 instead" (warning id 2, with its companion -2) and "Show API 2 Desktop control deprecations" (16). "Item1 is deprecated", for symbols without a replacement, is id 1 and is on by default. The `xojo` skill's `references/xojo-file-formats/xojo-uistate.md` lists every id, its default, and what a missing one means. Two rules, both mandatory:
 
 - **The project must be closed in the IDE while patching.** Warning preferences live on the in-memory document, and the IDE rewrites the file when the project closes, so a patch made while the project is open is silently undone. The sequence: `xojoctl close --save` → `analysis_warnings.py --enable` → `xojoctl open` → `xojoctl analyze`.
 - **Missing or incomplete record?** Open the project, run Analyze Project once (`xojoctl analyze`; its results do not matter yet), and close it; the IDE then materializes the record with every entry present. Closing without an analyze is not enough on a never-analyzed project. The script refuses to append entries itself, by design—only a same-size in-place patch cannot corrupt the surrounding structure.
