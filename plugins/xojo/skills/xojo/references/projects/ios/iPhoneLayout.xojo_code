@@ -5,7 +5,7 @@
 	OrientationPortraitUpsideDown = True
 	Begin ScreenContent
 		ItemName = 
-		Target = 1778472959
+		Target = 592230399
 		Icon = 0
 	End ScreenContent
 #tag EndIOSLayout

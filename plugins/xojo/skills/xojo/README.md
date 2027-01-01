@@ -9,7 +9,7 @@ This skill gives an AI agent a local, searchable copy of the official [Xojo docu
 | `assets/documentation.xojo.com/` | The downloaded mirror. `sync` writes here. |
 | `references/documentation/` | The documentation as Markdown, plus the `classes.tsv` and `members.tsv` indexes. `build` writes here. |
 | `references/xojo-file-formats/` | A reference for each `.xojo_*` file format in a text project. |
-| `references/projects/` | Blank starter projects for each project type. |
+| `references/projects/` | Blank starter projects for each project type, with Agentic Mode on and Xojo's default analysis warnings. |
 | `scripts/` | The tools that download, convert, and check. |
 
 ## Getting the documentation

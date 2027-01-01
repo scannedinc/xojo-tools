@@ -16,7 +16,7 @@ Begin DesktopWindow Window1
    MacProcID       =   0
    MaximumHeight   =   32000
    MaximumWidth    =   32000
-   MenuBar         =   959109119
+   MenuBar         =   850810879
    MenuBarVisible  =   False
    MinimumHeight   =   64
    MinimumWidth    =   64

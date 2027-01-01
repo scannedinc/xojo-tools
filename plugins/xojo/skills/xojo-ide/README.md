@@ -133,7 +133,7 @@ xojoctl agent AddProjectItem 'sourceCode=Class Customer'
 xojoctl agent GetMessages startIndex=0
 ```
 
-`xojoctl` never turns Agentic Mode on. Do that in the IDE, with File > Agentic Mode, and save the project.
+`xojoctl` never turns Agentic Mode on. The `xojo` skill's starter projects have it on already. For any other project, turn it on in the IDE, with File > Agentic Mode, and save the project.
 
 ### Keep Xojo running on Windows
 

@@ -209,7 +209,16 @@ Xojo has three project formats: Xojo Project, Xojo Binary Project, and Xojo XML 
 
 **Before you read or edit any `.xojo_*` file, read the format reference for that file.** `references/xojo-file-formats/index.md` names the right document for each extension and states the safety rules for generators and editors. Start with `shared-text-grammar.md` for the `#tag` and `Begin`/`End` syntax that most formats share. The official overview is `references/documentation/getting_started/using_the_ide/project_file_information.md`.
 
-Xojo has five project types: Desktop, Console, Web, iOS, and Android. Assume a desktop project unless the user or the project indicates a different type. Blank starter projects of all five types are in `references/projects/`. For a working example of a control in a layout, look in Xojo's own reference projects, <https://github.com/xojo/XojoProjectFormatReference>: they hold nearly every control of each project type in text format. Check the matching sample there before you write a control block by hand.
+Xojo has five project types: Desktop, Console, Web, iOS, and Android. Assume a desktop project unless the user or the project indicates a different type. Blank starter projects of all five types are in `references/projects/`. They have Agentic Mode on (`AgenticMode=True`), so keep it on in a project you create from one, unless the user does not want it. For a working example of a control in a layout, look in Xojo's own reference projects, <https://github.com/xojo/XojoProjectFormatReference>: they hold nearly every control of each project type in text format. Check the matching sample there before you write a control block by hand.
+
+**Replace the placeholders when you create a project from a starter.** If you do not know the app's name, the company name or the prefix for the bundle identifier, ask the user. Do not invent them or leave the placeholders in. Make these changes before you open the project in the IDE:
+
+- **File names:** rename `My <Type> App.xojo_project` and its `.xojo_resources` file to the app's name. Change the resources file name in the manifest's `AppIcon` key to match. Rename the hidden `.My <Type> App.xojo_uistate` file the same way, and keep its leading dot. It holds only the default analysis warnings.
+- **App name:** replace it in every key that the manifest has: `MacCarbonMachName`, `WindowsName` (keep the `.exe`), `LinuxX86Name`, `iOSName`, `MobileName` and `WebHostingAppName` (no spaces).
+- **Bundle identifier:** replace `com.mycompany.` and the name after it in `OSXBundleID`. Every project type uses this key, Android included.
+- **Company name:** replace `My Company` in `WinCompanyName`. Android does not have this key.
+
+Then search the new project for `com.mycompany`, `My Company` and `My <Type> App`, to confirm that none is left.
 
 ## Writing code
 

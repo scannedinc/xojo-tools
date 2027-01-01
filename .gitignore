@@ -8,6 +8,8 @@ __pycache__/
 
 # Xojo
 *.xojo_uistate
+# The starter projects state the default analysis warnings there
+!plugins/xojo/skills/xojo/references/projects/**/*.xojo_uistate
 
 # Local-only files
 *.local

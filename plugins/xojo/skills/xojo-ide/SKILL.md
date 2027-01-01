@@ -52,7 +52,7 @@ Run `status` first: it confirms the IDE is reachable before you spend a long com
 - **Run commands from the project's folder, or pass `--project PATH`** to `run`, `stop`, `reload`, `analyze` and `agent`. The agent server acts on the project you name, not on the frontmost one. Over IDE Communicator, `run`, `reload` and `analyze` refuse when a different project is in front. Neither channel opens a closed project for you, except through `agent`: run `open` first. `reload --file` finds the project from the file. When several projects share that file, name one with `--project`.
 - **Prefer `xojoctl` to calling the server with `curl`.** The project's own `XOJO-AGENT-SERVER.md` describes the raw commands. `xojoctl` sends the same ones, waits for the outcome, and falls back on an older IDE.
 - **For anything else the server offers, use `agent`.** `xojoctl agent` lists the commands. `xojoctl agent AddProjectItem 'sourceCode=Class Customer'` adds an item at the top level, and `xojoctl agent GetMessages startIndex=0` reads the Messages pane, with the app's `System.DebugLog` output. `AddProjectItem` and `RemoveProjectItem` save the project, so reload your own disk edits first.
-- **Do not turn Agentic Mode on yourself.** The user does that, with File > Agentic Mode. Outside the mode, `xojoctl` works over IDE Communicator.
+- **Keep Agentic Mode on in a project you create, and do not turn it on in an existing one unless the user asks.** The starter projects of the `xojo` skill already say `AgenticMode=True`. For an existing project, the user turns it on with File > Agentic Mode and then saves. Outside the mode, `xojoctl` works over IDE Communicator.
 
 ## Rules that keep you out of trouble
 
