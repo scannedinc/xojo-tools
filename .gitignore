@@ -23,6 +23,9 @@ plugins/xojo/skills/xojo/assets/documentation.xojo.com/
 plugins/xojo/skills/xojo/assets/*.download/
 plugins/xojo/skills/xojo/references/documentation/
 
+# Xojo's sample projects
+plugins/xojo/skills/xojo/assets/XojoProjectFormatReference/
+
 # MBS Xojo Plugins documentation archive and the reference output we build from it
 plugins/xojo/skills/xojo-mbs/assets/monkeybreadsoftware.de/
 plugins/xojo/skills/xojo-mbs/references/documentation/

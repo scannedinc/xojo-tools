@@ -10,11 +10,14 @@ build, and is a cheap no-op when that archive has not changed. With
 Sphinx build served by plain Apache, so every file carries a real per-file
 ETag and Last-Modified, which `sync` keeps in requests.tsv and replays as
 conditional requests.
+
+`sync` also downloads Xojo's sample projects from GitHub. They need no build.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import fnmatch
 import hashlib
 import json
@@ -23,6 +26,7 @@ import re
 import shutil
 import sys
 import time
+import zipfile
 from collections.abc import Iterator
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
@@ -64,6 +68,10 @@ SKILL_DIR = SCRIPT_DIR.parent
 # in assets/ or references/ -- starter projects, notes -- is never touched.
 DEFAULT_ASSETS = SKILL_DIR / "assets" / "documentation.xojo.com"
 DEFAULT_REFERENCES = SKILL_DIR / "references" / "documentation"
+DEFAULT_SAMPLES = SKILL_DIR / "assets" / "XojoProjectFormatReference"
+SAMPLES_URL = "https://github.com/xojo/XojoProjectFormatReference/archive/refs/heads/main.zip"
+# Far above the real size. Stops an archive that would fill the disk.
+SAMPLES_MAX_BYTES = 100 * 1024 * 1024
 DEFAULT_ABORT_AFTER = 5
 MANIFEST_NAME = "requests.tsv"
 # Hand-maintained deprecations the documentation does not state deterministically:
@@ -82,6 +90,7 @@ MANIFEST_HEADER = ("path", "date", "etag")
 ARCHIVE_RETRIES = 3
 SYNC_STATE_NAME = "sync-state.json"
 BUILD_STATE_NAME = "build-state.json"
+SAMPLES_ETAG_NAME = "archive-etag.txt"
 
 # What a user types from the skill root, which is where assets/ and
 # references/ live and therefore where the defaults make sense.
@@ -89,7 +98,7 @@ DOCS_PROG = "python3 scripts/docs.py"
 DOCS_COLOR_ENV = "XOJO_DOCS_COLOR"
 
 DOCS_COMMAND_BLURBS = {
-    "sync": "Download the documentation into assets/",
+    "sync": "Download the documentation and samples into assets/",
     "build": "Convert the mirror into Markdown and indexes in references/",
 }
 
@@ -464,6 +473,21 @@ def mirror_is_usable(root: Path) -> bool:
     return present >= 0.99 * len(names)
 
 
+@contextlib.contextmanager
+def download_folder(root: Path) -> Iterator[Path]:
+    """A temporary folder beside `root`, so its files can be renamed into place."""
+    # Named by process, so two syncs never share a download folder.
+    for left in root.parent.glob(root.name + ".*download"):
+        if left.stat().st_mtime < time.time() - 86400:  # from a killed sync
+            shutil.rmtree(left, ignore_errors=True)
+    work = root.with_name(f"{root.name}.{os.getpid()}.download")
+    work.mkdir(parents=True, exist_ok=True)
+    try:
+        yield work
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
 def import_archive(
     session: Session, root: Path, manifest: Manifest, args: argparse.Namespace
 ) -> None:
@@ -504,16 +528,9 @@ def import_archive(
 
     print(f"Archive {newest}")
 
-    # Named by process, so two syncs never share a download folder.
-    for left in root.parent.glob(root.name + ".*download"):
-        if left.stat().st_mtime < time.time() - 86400:  # from a killed sync
-            shutil.rmtree(left, ignore_errors=True)
-    work = root.with_name(f"{root.name}.{os.getpid()}.download")
-    staged = work / "staged"
-    tgz = work / newest.filename
-    work.mkdir(parents=True, exist_ok=True)
-
-    try:
+    with download_folder(root) as work:
+        staged = work / "staged"
+        tgz = work / newest.filename
         with Progress("Downloading", 0) as bar:
             seen = [0]
 
@@ -528,7 +545,7 @@ def import_archive(
                 bar.update(received, megabytes(received, total), total=total)
 
             result = archive.download(
-                session, newest, tgz, timeout=args.timeout,
+                session, newest.url, tgz, timeout=args.timeout,
                 retries=ARCHIVE_RETRIES, on_progress=progress,
                 headers=conditional or None,
             )
@@ -549,9 +566,67 @@ def import_archive(
             manifest.set(url, *value)
         manifest.set(newest.url, date, etag)
         manifest.save()
-    finally:
-        shutil.rmtree(work, ignore_errors=True)
     print()
+
+
+def import_samples(session: Session, root: Path, timeout: float, force: bool = False) -> bool:
+    """Replace `root` with Xojo's current sample projects. False when unchanged.
+
+    `root` is replaced as a whole, and only by a complete archive.
+    """
+    etag_file = root / SAMPLES_ETAG_NAME
+    headers = None
+    if etag_file.is_file() and not force:
+        headers = {"If-None-Match": etag_file.read_text(encoding="utf-8")}
+
+    with download_folder(root) as work:
+        path = work / "samples.zip"
+        result = archive.download(
+            session, SAMPLES_URL, path, timeout=timeout, retries=1, headers=headers
+        )
+        if result is None:
+            return False
+
+        staged = work / "staged"
+        with zipfile.ZipFile(path) as zf:
+            infos = zf.infolist()
+            if sum(info.file_size for info in infos) > SAMPLES_MAX_BYTES:
+                raise archive.ArchiveError("the sample archive is too large")
+            if len(safe_docnames([info.filename for info in infos])) < len(infos):
+                raise archive.ArchiveError("unsafe path in the sample archive")
+            # zipfile never creates a link: it writes one as a small text file.
+            zf.extractall(staged)
+
+        # GitHub puts everything in one folder named after the branch.
+        tops = list(staged.iterdir())
+        if len(tops) != 1 or not (tops[0] / "LICENSE").is_file() \
+                or not any(tops[0].rglob("*.xojo_project")):
+            raise archive.ArchiveError("the sample archive is incomplete")
+        (tops[0] / SAMPLES_ETAG_NAME).write_text(result[1], encoding="utf-8")
+
+        old = work / "old"
+        if root.exists():
+            root.rename(old)
+        try:
+            tops[0].rename(root)
+        except OSError:
+            if old.exists():
+                old.rename(root)
+            raise
+    return True
+
+
+def sync_samples(root: Path, timeout: float, force: bool = False) -> None:
+    """Update the sample projects, or warn and keep the copy that is there."""
+    print(f"\nSample projects -> {root}")
+    try:
+        with Session() as session:
+            updated = import_samples(session, root, timeout, force)
+    except Exception as exc:  # The samples must never fail the documentation sync.
+        kept = "Kept the earlier copy." if root.is_dir() else "There is no local copy."
+        print(f"  warning: not updated ({exc}). {kept}", file=sys.stderr)
+    else:
+        print("  downloaded" if updated else "  unchanged since the last sync")
 
 
 def write_sync_state(root: Path, manifest: Manifest, live_site: bool) -> None:
@@ -567,6 +642,18 @@ def write_sync_state(root: Path, manifest: Manifest, live_site: bool) -> None:
 
 
 def run_sync(args: argparse.Namespace) -> int:
+    status = sync_documentation(args)
+    # A mirror in a folder of the user's own gets no samples beside it.
+    if status != 130 and Path(args.dest).expanduser().resolve() == DEFAULT_ASSETS.resolve():
+        try:
+            sync_samples(DEFAULT_SAMPLES, args.timeout, args.force_archive)
+        except KeyboardInterrupt:
+            print("\nInterrupted.", file=sys.stderr)
+            return 130
+    return status
+
+
+def sync_documentation(args: argparse.Namespace) -> int:
     root = Path(args.dest).expanduser()
     root.mkdir(parents=True, exist_ok=True)
     manifest = Manifest(root / MANIFEST_NAME)
@@ -1387,7 +1474,7 @@ def build_parser() -> argparse.ArgumentParser:
     sync = sub.add_parser(
         "sync",
         add_help=False,
-        help="download the documentation into assets/",
+        help="download the documentation and samples into assets/",
         description=(
             "Download the latest documentation from Xojo.\n"
             "\n"
@@ -1395,7 +1482,10 @@ def build_parser() -> argparse.ArgumentParser:
             "a repeat run downloads nothing until the documentation changes "
             "upstream. With --live-site, sync then also checks every page of "
             "the live site, which finds changes newer than the archive; that "
-            "pass takes several minutes."
+            "pass takes several minutes.\n"
+            "\n"
+            "Xojo's sample projects are downloaded from GitHub too, unless "
+            "you give a PATH. If that fails, sync only prints a warning."
         ),
     )
     sync.add_argument(
@@ -1414,7 +1504,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sync.add_argument(
         "--force-archive", action="store_true",
-        help="download and import the archive even when it is unchanged",
+        help="download the documentation and samples even when they are unchanged",
     )
     sync.add_argument(
         "--archive-release", type=release_arg, metavar="YEARrN",

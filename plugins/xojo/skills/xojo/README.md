@@ -7,6 +7,7 @@ This skill gives an AI agent a local, searchable copy of the official [Xojo docu
 | Folder | Contents |
 | --- | --- |
 | `assets/documentation.xojo.com/` | The downloaded mirror. `sync` writes here. |
+| `assets/XojoProjectFormatReference/` | Xojo's own [sample projects](https://github.com/xojo/XojoProjectFormatReference) in text format, with their MIT license. `sync` writes here. |
 | `references/documentation/` | The documentation as Markdown, plus the `classes.tsv` and `members.tsv` indexes. `build` writes here. |
 | `references/xojo-file-formats/` | A reference for each `.xojo_*` file format in a text project. |
 | `references/projects/` | Blank starter projects for each project type, with Agentic Mode on and Xojo's default analysis warnings. |
@@ -17,11 +18,13 @@ This skill gives an AI agent a local, searchable copy of the official [Xojo docu
 The mirror and the generated Markdown are not committed, because both are generated and together they are large. The agent bootstraps them on first use and refreshes them about once a week; `SKILL.md` carries those instructions. To do it by hand:
 
 ```sh
-python3 scripts/docs.py sync     # download the documentation -> assets/
-python3 scripts/docs.py build    # convert it                 -> references/
+python3 scripts/docs.py sync     # download the documentation and samples -> assets/
+python3 scripts/docs.py build    # convert the documentation              -> references/
 ```
 
 `sync` downloads the archive that Xojo publishes for each documentation build (about 180 MB) and imports the pieces it needs. On later runs it replays the archive's `ETag` and `Last-Modified` as a conditional request, so a re-sync is a few small requests and a no-op until the archive changes upstream. A successful sync records its time and release in `assets/documentation.xojo.com/sync-state.json`, which is what the weekly check reads.
+
+`sync` then downloads Xojo's sample projects from GitHub, a small archive, when they have changed. The agent searches them for working examples of controls and project files. If GitHub cannot be reached, `sync` prints a warning and keeps the earlier copy, and the exit code still reports only the documentation. Each update replaces the whole folder, so do not keep your own files in it.
 
 `build` converts the mirror into Markdown and the two indexes. It runs locally and takes a few seconds. A repeat `build` does nothing until the mirror, the deprecation overrides, or the converter changes; `references/documentation/build-state.json` records what the last build read and which pages it wrote. If one of those pages or an index is missing, `build` runs again.
 
@@ -31,9 +34,9 @@ The scripts use only the Python standard library and run on Python 3.9 or later.
 
 | Flag | Meaning |
 | --- | --- |
-| `PATH` (positional) | Where to download. Default: `assets/documentation.xojo.com/` |
+| `PATH` (positional) | Where to download the documentation. Default: `assets/documentation.xojo.com/`. With a `PATH`, `sync` does not download the sample projects |
 | `--live-site` | After the archive, also fetch every page from the live site with conditional requests. This finds pages that changed after the archive was built, and it is slow: several minutes. |
-| `--force-archive` | Download and import the archive even when it is unchanged |
+| `--force-archive` | Download the documentation and the sample projects even when they are unchanged |
 | `--archive-release YEARrN` | Import a specific release, for example `2026r1` |
 | `--timeout SECONDS` | Per-request timeout |
 | `--delay SECONDS` | With `--live-site`: minimum wait between page requests |

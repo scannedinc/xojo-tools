@@ -28,6 +28,10 @@ What they pin:
 - names that only the list of deprecations has are indexed from it
 - a damaged archive raises ArchiveError, and a sync never touches the
   download folder of another one that is still running
+- the sample projects are replaced only by a complete, safe archive: an
+  unreachable host, an interrupted download, or a hostile archive keeps
+  the earlier copy, and an unchanged archive is not downloaded again
+- a failure of the samples never changes the result of sync
 - the numeric argument validators reject nan, inf, and finite values
   large enough to overflow settimeout exactly like inf, while keeping
   their zero semantics apart (pos_float rejects 0, nonneg_float takes it)
@@ -36,13 +40,16 @@ Run:  python3 test_docs.py
 """
 import argparse
 import contextlib
+import http.server
 import io
 import os
 import pathlib
 import shutil
 import tarfile
 import tempfile
+import threading
 import unittest
+import zipfile
 import zlib
 from unittest import mock
 
@@ -740,7 +747,7 @@ class ArchiveDownloadTests(unittest.TestCase):
             os.utime(folder, (1, 1))
         used = []
 
-        def fake_download(session, release, dest, **kw):
+        def fake_download(session, url, dest, **kw):
             used.append(dest.parent)
             self.assertTrue(dest.parent.is_dir())
             return None
@@ -754,6 +761,199 @@ class ArchiveDownloadTests(unittest.TestCase):
         self.assertNotIn(running, used)
         for folder in (*dead, *used):
             self.assertFalse(folder.exists(), folder)
+
+
+class SampleServer(http.server.BaseHTTPRequestHandler):
+    """Serves one archive. `mode` picks how a download goes wrong."""
+
+    body, etag, mode, requests = b"", '"one"', "", []
+
+    def do_GET(self):
+        self.requests.append(self.headers.get("If-None-Match"))
+        if self.headers.get("If-None-Match") == self.etag:
+            self.send_response(304)
+            self.end_headers()
+            return
+        self.send_response(200)
+        self.send_header("ETag", self.etag)
+        half = self.body[: len(self.body) // 2]
+        if self.mode == "chunked":  # as GitHub sends it
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            self.wfile.write(b"%x\r\n%s\r\n" % (len(half), half))
+        else:
+            self.send_header("Content-Length", str(len(self.body)))
+            self.end_headers()
+            self.wfile.write(half if self.mode == "length" else self.body)
+
+    def log_message(self, *args):
+        pass
+
+
+class SampleProjectTests(unittest.TestCase):
+    TOP = "XojoProjectFormatReference-main/"
+
+    def setUp(self):
+        self.dir = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir)
+        self.root = self.dir / "assets" / "samples"
+        self.handler = type("Handler", (SampleServer,), {"requests": []})
+        self.server = http.server.HTTPServer(("127.0.0.1", 0), self.handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        url = f"http://127.0.0.1:{self.server.server_port}/main.zip"
+        for patcher in (mock.patch.object(docs, "SAMPLES_URL", url),
+                        mock.patch.object(archive.time, "sleep")):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def serve(self, files, etag, mode=""):
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w") as zf:
+            for name, text in files.items():
+                zf.writestr(name, text)
+        self.handler.body = data.getvalue()
+        self.handler.etag, self.handler.mode = etag, mode
+
+    def files(self, text="one"):
+        return {self.TOP + "LICENSE": "MIT", self.TOP + "Web/App.xojo_project": text}
+
+    def sync(self, force=False):
+        """Run sync_samples and return its warning, if any."""
+        err = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            docs.sync_samples(self.root, 5.0, force)
+        # Nothing but the samples folder is ever left behind.
+        self.assertLessEqual({p.name for p in self.dir.iterdir()}, {"assets"})
+        self.assertLessEqual({p.name for p in self.root.parent.iterdir()}, {"samples"})
+        return err.getvalue()
+
+    def first_sync(self):
+        self.serve(self.files(), '"one"')
+        self.assertEqual(self.sync(), "")
+        self.assert_first_copy()
+
+    def assert_first_copy(self):
+        self.assertEqual((self.root / "LICENSE").read_text(encoding="utf-8"), "MIT")
+        self.assertEqual((self.root / "Web/App.xojo_project").read_text(encoding="utf-8"), "one")
+
+    def test_an_unchanged_archive_is_not_downloaded_again(self):
+        self.first_sync()
+        self.handler.body = b"never read"
+        self.assertEqual(self.sync(), "")
+        self.assertEqual(self.handler.requests, [None, '"one"'])
+        self.assert_first_copy()
+
+    def test_force_downloads_an_unchanged_archive(self):
+        self.first_sync()
+        self.sync(force=True)
+        self.assertEqual(self.handler.requests, [None, None])
+
+    def test_a_new_archive_replaces_the_whole_folder(self):
+        self.first_sync()
+        files = self.files("two")
+        files[self.TOP + "New.md"] = "new"
+        del files[self.TOP + "Web/App.xojo_project"]
+        files[self.TOP + "iOS/App.xojo_project"] = "two"
+        self.serve(files, '"two"')
+        self.assertEqual(self.sync(), "")
+        self.assertTrue((self.root / "New.md").is_file())
+        self.assertFalse((self.root / "Web").exists())
+
+    def test_an_unreachable_host_keeps_the_copy(self):
+        self.first_sync()
+        with mock.patch.object(docs, "SAMPLES_URL", "http://127.0.0.1:1/main.zip"):
+            self.assertIn("Kept the earlier copy", self.sync())
+            self.assert_first_copy()
+            shutil.rmtree(self.root)
+            self.assertIn("There is no local copy", self.sync())
+
+    def test_an_interrupted_download_keeps_the_copy(self):
+        self.first_sync()
+        for mode in ("chunked", "length"):
+            with self.subTest(mode):
+                self.serve(self.files("two"), '"two"', mode)
+                self.assertIn("Kept the earlier copy", self.sync())
+                self.assert_first_copy()
+        # The failed archive's ETag was not recorded.
+        self.serve(self.files("two"), '"two"')
+        self.assertEqual(self.sync(), "")
+        self.assertEqual((self.root / "Web/App.xojo_project").read_text(encoding="utf-8"), "two")
+
+    def test_an_incomplete_archive_keeps_the_copy(self):
+        self.first_sync()
+        for name, files in (
+            ("empty", {}),
+            ("no license", {self.TOP + "App.xojo_project": "x"}),
+            ("no project", {self.TOP + "LICENSE": "x"}),
+            ("two folders", dict(self.files(), **{"other/a": "x"})),
+        ):
+            with self.subTest(name):
+                self.serve(files, '"bad"')
+                self.assertIn("Kept the earlier copy", self.sync())
+                self.assert_first_copy()
+
+    def test_a_hostile_path_is_refused(self):
+        self.first_sync()
+        for name in ("../evil", self.TOP + "../../evil", "/evil", self.TOP + "..\\evil"):
+            with self.subTest(name):
+                self.serve(dict(self.files("two"), **{name: "x"}), '"bad"')
+                self.assertIn("unsafe path", self.sync())
+                self.assert_first_copy()
+
+    def test_an_oversized_archive_is_refused(self):
+        self.first_sync()
+        self.serve(self.files("two"), '"bad"')
+        with mock.patch.object(docs, "SAMPLES_MAX_BYTES", 3):
+            self.assertIn("too large", self.sync())
+        self.assert_first_copy()
+
+    def test_a_link_is_never_created_or_followed(self):
+        for target in ("../..", str(self.dir)):
+            with self.subTest(target):
+                link = zipfile.ZipInfo(self.TOP + "link")
+                link.create_system = 3
+                link.external_attr = 0o120777 << 16
+                self.serve({**self.files(), link: target}, '"%s"' % target)
+                self.assertEqual(self.sync(), "")
+                self.assertFalse((self.root / "link").is_symlink())
+                self.assertEqual((self.root / "link").read_text(encoding="utf-8"), target)
+                # A file below the link would be written through it.
+                self.serve({link: target, **self.files(), self.TOP + "link/outside": "x"}, '"bad"')
+                self.assertIn("warning", self.sync())  # also checks self.dir
+
+    def test_a_failed_swap_restores_the_copy(self):
+        self.first_sync()
+        self.serve(self.files("two"), '"two"')
+        real = pathlib.Path.rename
+
+        def rename(path, target):
+            if path.parent.name == "staged":
+                raise OSError("in use")
+            return real(path, target)
+
+        with mock.patch.object(pathlib.Path, "rename", rename):
+            self.assertIn("in use", self.sync())
+        self.assert_first_copy()
+
+    def test_sync_reports_only_the_documentation(self):
+        self.serve({}, '"bad"')
+        for dest, status, synced in (
+            (docs.DEFAULT_ASSETS, 0, True),
+            (docs.DEFAULT_ASSETS, 1, True),
+            (docs.DEFAULT_ASSETS, 130, False),
+            (self.dir / "elsewhere", 0, False),
+        ):
+            with self.subTest(dest=dest, status=status):
+                self.handler.requests.clear()
+                args = argparse.Namespace(dest=dest, timeout=5.0, force_archive=False)
+                with mock.patch.object(docs, "sync_documentation", return_value=status), \
+                        mock.patch.object(docs, "DEFAULT_SAMPLES", self.root), \
+                        contextlib.redirect_stdout(io.StringIO()), \
+                        contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(docs.run_sync(args), status)
+                self.assertEqual(bool(self.handler.requests), synced)
 
 
 class ValidatorTests(unittest.TestCase):

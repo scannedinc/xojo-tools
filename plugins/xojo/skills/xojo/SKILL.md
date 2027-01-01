@@ -37,7 +37,7 @@ The documentation is generated, not committed, so a fresh install has no `refere
 python3 scripts/docs.py build && (exit $synced)
 ```
 
-The `find` test passes when the last successful sync is less than a week old, and then `sync` is skipped. Otherwise `sync` downloads the documentation archive, or answers with a cheap no-op when the archive has not changed. `build` always runs: it converts the mirror, or does nothing when the output is already current, so an interrupted or failed build is finished on the next run. The command fails when either step fails. If the network is unavailable and `references/documentation/` exists, continue with the local copy and tell the user it may be stale.
+The `find` test passes when the last successful sync is less than a week old, and then `sync` is skipped. Otherwise `sync` downloads the documentation archive, or answers with a cheap no-op when the archive has not changed. It also downloads Xojo's sample projects from GitHub into `assets/XojoProjectFormatReference/`; if only that part fails, it prints a warning and the command still succeeds. `build` always runs: it converts the mirror, or does nothing when the output is already current, so an interrupted or failed build is finished on the next run. The command fails when either step fails. If the network is unavailable and `references/documentation/` exists, continue with the local copy and tell the user it may be stale.
 
 ## Start here
 
@@ -209,7 +209,7 @@ Xojo has three project formats: Xojo Project, Xojo Binary Project, and Xojo XML 
 
 **Before you read or edit any `.xojo_*` file, read the format reference for that file.** `references/xojo-file-formats/index.md` names the right document for each extension and states the safety rules for generators and editors. Start with `shared-text-grammar.md` for the `#tag` and `Begin`/`End` syntax that most formats share. The official overview is `references/documentation/getting_started/using_the_ide/project_file_information.md`.
 
-Xojo has five project types: Desktop, Console, Web, iOS, and Android. Assume a desktop project unless the user or the project indicates a different type. Blank starter projects of all five types are in `references/projects/`. They have Agentic Mode on (`AgenticMode=True`), so keep it on in a project you create from one, unless the user does not want it. For a working example of a control in a layout, look in Xojo's own reference projects, <https://github.com/xojo/XojoProjectFormatReference>: they hold nearly every control of each project type in text format. Check the matching sample there before you write a control block by hand.
+Xojo has five project types: Desktop, Console, Web, iOS, and Android. Assume a desktop project unless the user or the project indicates a different type. Blank starter projects of all five types are in `references/projects/`. Use them as the base for a new project. They have Agentic Mode on (`AgenticMode=True`), so keep it on in a project you create from one, unless the user does not want it.
 
 **Replace the placeholders when you create a project from a starter.** If you do not know the app's name, the company name or the prefix for the bundle identifier, ask the user. Do not invent them or leave the placeholders in. Make these changes before you open the project in the IDE:
 
@@ -219,6 +219,8 @@ Xojo has five project types: Desktop, Console, Web, iOS, and Android. Assume a d
 - **Company name:** replace `My Company` in `WinCompanyName`. Android does not have this key.
 
 Then search the new project for `com.mycompany`, `My Company` and `My <Type> App`, to confirm that none is left.
+
+**Search Xojo's own sample projects before you write a control block by hand.** For a working example of a control in a layout, look in `assets/XojoProjectFormatReference/`, for example `grep -rn 'Begin DesktopListBox' assets/XojoProjectFormatReference/`. The samples hold nearly every control of each project type in text format. They are references, not templates: never start a project from one. If the folder is missing, look at <https://github.com/xojo/XojoProjectFormatReference>.
 
 ## Writing code
 

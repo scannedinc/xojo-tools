@@ -37,9 +37,9 @@ ARCHIVE_MAX_YEARS = 3
 ARCHIVE_URL_RE = re.compile(
     r"^https://files\.xojo\.com/Docs/Docs(\d{4})r(\d+)\.tgz$"
 )
-# An object store returns "<md5>-<parts>" for a multipart upload, which is a
-# hash of hashes and cannot be checked against the file's own MD5.
-MULTIPART_ETAG = re.compile(r'-\d+"?$')
+# Only such an ETag is the file's own MD5. A multipart upload has a hash of
+# hashes, "<md5>-<parts>", and GitHub sends a SHA-256 that is not the file's.
+MD5_ETAG = re.compile(r'"?([0-9a-f]{32})"?')
 
 # What survives an import. Everything else the archive carries -- rendered HTML,
 # _images, _downloads, and the .md files Xojo also ships -- is discarded.
@@ -168,14 +168,14 @@ def walk_forward(session: Session, current: Release, **kw) -> Release:
 
 def download(
     session: Session,
-    release: Release,
+    url: str,
     dest: Path,
     timeout: float = 60.0,
     retries: int = 3,
     on_progress=None,
     headers: dict[str, str] | None = None,
 ) -> tuple[str, str] | None:
-    """Fetch one release to `dest`. Returns its (date, etag).
+    """Fetch one archive to `dest`. Returns its (date, etag).
 
     `headers` may carry If-None-Match or If-Modified-Since validators; a 304
     answer returns None and writes nothing.
@@ -194,13 +194,11 @@ def download(
         digest = hashlib.md5()
         received = 0
         try:
-            with session.get(release.url, headers=headers, timeout=timeout) as response:
+            with session.get(url, headers=headers, timeout=timeout) as response:
                 if response.status_code == 304:
                     return None
                 if response.status_code != 200:
-                    raise ArchiveUnavailable(
-                        f"{release.url}: HTTP {response.status_code}"
-                    )
+                    raise ArchiveUnavailable(f"{url}: HTTP {response.status_code}")
                 total = int(response.headers.get("Content-Length", 0))
                 with tmp.open("wb") as handle:
                     for chunk in response.iter_content(chunk_size=1 << 16):
@@ -222,23 +220,24 @@ def download(
             if attempt > retries:
                 # Callers are promised ArchiveError/ArchiveUnavailable, so a
                 # network-level death mid-download reports as unreachable.
-                raise ArchiveUnavailable(f"{release.url}: {exc}") from exc
+                raise ArchiveUnavailable(f"{url}: {exc}") from exc
             time.sleep(2.0 ** (attempt - 1))
             continue
 
-        if etag and not MULTIPART_ETAG.search(etag):
-            if digest.hexdigest() != etag.strip('"'):
+        md5 = MD5_ETAG.fullmatch(etag)
+        if md5:
+            if digest.hexdigest() != md5.group(1):
                 tmp.unlink(missing_ok=True)
                 if attempt > retries:
                     raise ArchiveError(
-                        f"{release.filename}: MD5 does not match the server's ETag"
+                        f"{dest.name}: MD5 does not match the server's ETag"
                     )
                 time.sleep(2.0 ** (attempt - 1))
                 continue
         os.replace(tmp, dest)
         return date, etag
 
-    raise ArchiveError(f"{release.filename}: download failed")
+    raise ArchiveError(f"{dest.name}: download failed")
 
 
 # --------------------------------------------------------------------------
